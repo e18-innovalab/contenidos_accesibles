@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     FILE_DOWNLOAD_URL_TTL_S: int = Field(default=300, ge=30, le=3600)
     # Retención de los archivos (Issue #64): valor por defecto, que un admin puede cambiar desde
     # /admin hasta FILE_RETENTION_MAX_HOURS. También se acepta el nombre anterior, FILE_TTL_HOURS.
-    FILE_RETENTION_HOURS: int = Field(default=24, ge=1, validation_alias=AliasChoices("FILE_RETENTION_HOURS", "FILE_TTL_HOURS"))
+    FILE_RETENTION_HOURS: int = Field(default=168, ge=1, validation_alias=AliasChoices("FILE_RETENTION_HOURS", "FILE_TTL_HOURS"))
     FILE_RETENTION_MAX_HOURS: int = Field(default=168, ge=1)
     # Cada cuántos minutos se borran de R2 y de la base los archivos vencidos (0 = sin limpieza programada)
     FILE_CLEANUP_INTERVAL_MINUTES: int = Field(default=60, ge=0)
@@ -102,8 +102,9 @@ class Settings(BaseSettings):
     SHARE_RATE_LIMIT_PER_IP_MINUTE: int = Field(default=30, ge=0)
     SHARE_RATE_LIMIT_GLOBAL_MINUTE: int = Field(default=300, ge=0)
 
-    # Tiempo de retención de diagnósticos antes de expirar (TTL en horas, Semana 4)
-    ANALYSIS_TTL_HOURS: int = 24
+    # Tiempo de retención de diagnósticos antes de expirar (TTL en horas, Semana 4). Acompaña a
+    # FILE_RETENTION_HOURS: los archivos exportados vencen, como mucho, con su diagnóstico.
+    ANALYSIS_TTL_HOURS: int = 168
 
     # Días que se conserva el historial de llamadas a la IA (métricas del panel)
     AI_USAGE_RETENTION_DAYS: int = 30
