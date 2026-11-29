@@ -16,6 +16,7 @@ import { SectionPlaceholder } from './components/views/SectionPlaceholders';
 import { HomeView } from './components/HomeView';
 import { LoginView } from './components/views/LoginView';
 import { MetricsView } from './components/views/MetricsView';
+import { MyMaterialsView } from './components/views/MyMaterialsView';
 import {
   ApiError,
   analyzeFileById,
@@ -26,6 +27,7 @@ import {
 import type {
   AccessibilityAnalysisResponse,
   AdaptationProposal,
+  FileInfo,
 } from './types/analysis';
 import { getFileCacheKey } from './utils/fileValidation';
 
@@ -161,6 +163,49 @@ export function App() {
     }
   }
 
+  // Re-analiza un archivo ya subido desde "Mis materiales" (Issue #153), sin volver a subirlo
+  async function handleReanalyzeStoredFile(file: FileInfo) {
+    handleSelectSection('analisis');
+    uploadedCacheRef.current = {
+      key: `stored-${file.file_id}`,
+      fileId: file.file_id,
+      filename: file.filename,
+      expiresAt: file.expires_at,
+    };
+    setSourceFile(null);
+    setSensitiveUploadAlert(false);
+    setLoading(true);
+    setShowAnalysisProgress(true);
+    setError(null);
+    setOriginalSourceText('');
+    setHasAdaptedVersion(false);
+    setAdaptedProposals({});
+    setProgress({ step: 'analyzing' });
+    try {
+      const data = await analyzeFileById(file.file_id, { mock: false });
+      setResults(data);
+      setCurrentStage('results');
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === 'sensitive_data_detected' || (err.findings?.length ?? 0) > 0)
+      ) {
+        setSensitiveUploadAlert(true);
+        setError(null);
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Error al analizar el documento.',
+        );
+      }
+      setResults(null);
+      setCurrentStage('upload');
+    } finally {
+      setLoading(false);
+      setShowAnalysisProgress(false);
+      setProgress(null);
+    }
+  }
+
   async function handleAnalyzeText(text: string, useMock: boolean) {
     setSourceFile(null);
     setSensitiveUploadAlert(false);
@@ -274,6 +319,11 @@ export function App() {
         />
       ) : activeSection === 'metricas' ? (
         <MetricsView />
+      ) : activeSection === 'materiales' ? (
+        <MyMaterialsView
+          onGoToAnalysis={() => handleSelectSection('analisis')}
+          onReanalyze={(file) => void handleReanalyzeStoredFile(file)}
+        />
       ) : activeSection !== 'analisis' ? (
         <SectionPlaceholder
           section={activeSection}
