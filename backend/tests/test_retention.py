@@ -137,7 +137,8 @@ def test_la_politica_de_privacidad_muestra_la_retencion_vigente(client):
     assert "48 horas" in policy["user_rights"]
 
 
-def test_el_archivo_exportado_vence_con_su_diagnostico(client):
+def test_el_archivo_exportado_vence_con_su_diagnostico(client, monkeypatch):
+    monkeypatch.setattr(settings, "ANALYSIS_TTL_HOURS", 24)  # diagnóstico más corto que la retención
     retention_service.set_file_retention_hours(168, updated_by="test")
     analysis = client.post("/api/v1/analysis/sample?mock=true", json={"text": MATERIAL}, headers=docente()).json()
     exported = client.get(
