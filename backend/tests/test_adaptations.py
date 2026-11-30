@@ -441,3 +441,96 @@ def test_si_la_ia_falla_la_barrera_queda_libre(client):
                new_callable=AsyncMock, side_effect=RuntimeError("caída")):
         assert _ask(client, aid, mock=False).status_code == 500
     assert _ask(client, aid).status_code == 201
+
+
+def test_barrera_global_de_estructura_da_mensaje_claro_y_rechaza_placeholder_en_fragment(client):
+    analysis = _analyze(client)
+    record = analysis_repository.get(analysis["analysis_id"])
+    b0 = analysis["barriers"][0]
+    diagnostic = record["diagnostic_json"].replace(
+        b0["original_text"].replace('"', '\\"'), "[Documento completo: guia.pdf]", 1
+    ).replace(f'"category":"{b0["category"]}"', '"category":"estructura"', 1)
+    analysis_repository.save(**{**_record_to_save(record), "diagnostic_json": diagnostic})
+
+    res = client.post(
+        "/api/v1/adaptations?mock=true",
+        json={"analysis_id": analysis["analysis_id"], "barrier_id": b0["id"], "adaptation_type": "mejorar_estructura"},
+    )
+    assert res.status_code == 422
+    detail = res.json()["detail"]
+    assert "estructura" in detail.lower()
+    assert "fragmento" in detail.lower()
+
+    # Tampoco acepta un placeholder literal enviado en `fragment`
+    res_placeholder = client.post(
+        "/api/v1/adaptations?mock=true",
+        json={
+            "analysis_id": analysis["analysis_id"],
+            "barrier_id": b0["id"],
+            "adaptation_type": "mejorar_estructura",
+            "fragment": "[Documento completo: guia.pdf]",
+        },
+    )
+    assert res_placeholder.status_code == 422
+
+
+def test_422_y_409_en_adaptations_no_consumen_cuota_de_rate_limit(client, monkeypatch):
+    from app.core import rate_limit
+    from app.core.config import settings
+
+    rate_limit.reset()
+    monkeypatch.setattr(settings, "AI_RATE_LIMIT_PER_IP_MINUTE", 1)
+    monkeypatch.setattr(settings, "AI_RATE_LIMIT_PER_IP_DAY", 0)
+    monkeypatch.setattr(settings, "AI_RATE_LIMIT_GLOBAL_MINUTE", 0)
+    monkeypatch.setattr(settings, "AI_RATE_LIMIT_GLOBAL_DAY", 0)
+
+    analysis = _analyze(client)
+    aid = analysis["analysis_id"]
+    record = analysis_repository.get(aid)
+    b0 = analysis["barriers"][0]
+    diagnostic = record["diagnostic_json"].replace(
+        b0["original_text"].replace('"', '\\"'), "[Documento completo: guia.pdf]", 1
+    )
+    analysis_repository.save(**{**_record_to_save(record), "diagnostic_json": diagnostic})
+
+    # 422 por barrera global sin fragmento NO consume el cupo de 1/min
+    assert client.post(
+        "/api/v1/adaptations",
+        json={"analysis_id": aid, "barrier_id": b0["id"], "adaptation_type": "lenguaje_claro"},
+    ).status_code == 422
+
+    # La primera llamada real sí pasa con el cupo intacto
+    with patch(
+        "app.services.adaptation_service.llm_service.generate_structured",
+        new_callable=AsyncMock,
+        return_value=_structured(
+            AdaptationAIOutput(
+                proposed_text="Versión clara del párrafo.",
+                explanation="Se simplificó la oración.",
+                preserved_objective="Mantiene la actividad.",
+            )
+        ),
+    ):
+        res_ok = client.post(
+            "/api/v1/adaptations",
+            json={
+                "analysis_id": aid,
+                "barrier_id": b0["id"],
+                "adaptation_type": "lenguaje_claro",
+                "fragment": "Leé el texto completo y respondé todas las consignas en grupo.",
+            },
+        )
+        assert res_ok.status_code == 201
+
+    # 409 por propuesta ya pendiente tampoco responde 429 sino 409
+    res_dup = client.post(
+        "/api/v1/adaptations",
+        json={
+            "analysis_id": aid,
+            "barrier_id": b0["id"],
+            "adaptation_type": "lenguaje_claro",
+            "fragment": "Leé el texto completo y respondé todas las consignas en grupo.",
+        },
+    )
+    assert res_dup.status_code == 409
+    rate_limit.reset()

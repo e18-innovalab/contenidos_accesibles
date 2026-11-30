@@ -11,6 +11,7 @@ import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from typing import Awaitable, Callable
 
 from app.db import adaptation_repository, analysis_repository
 from app.db import user_activity_repository as user_activity
@@ -148,7 +149,29 @@ def load_analysis(analysis_id: str, *, owner: str) -> tuple[AccessibilityAnalysi
 def _is_placeholder(fragment: str) -> bool:
     """Las reglas globales citan '[...]' en vez de un fragmento (ej. '[Documento completo: x.pdf]')."""
     fragment = fragment.strip()
-    return fragment.startswith("[") and fragment.endswith("]")
+    return not fragment or (fragment.startswith("[") and fragment.endswith("]"))
+
+
+def _global_barrier_message(barrier: BarrierReport) -> str:
+    """Mensaje claro y específico cuando la barrera evalúa todo el documento y no un fragmento puntual."""
+    category = (barrier.category or "").strip().lower()
+    if category == "estructura":
+        return (
+            "Esta barrera de estructura evalúa la organización general del documento (títulos, "
+            "jerarquía o secciones) y no señala un párrafo puntual. Para generar una propuesta con IA, "
+            "pegá el fragmento específico del material que quieras reorganizar."
+        )
+    if category == "accesibilidad_visual":
+        return (
+            "Esta barrera de accesibilidad visual evalúa el formato del archivo (tipografía, "
+            "contraste o imágenes) y no un fragmento de texto puntual. Corregila en el documento "
+            "original o pegá un fragmento concreto si querés adaptar su redacción."
+        )
+    return (
+        "Esta barrera corresponde a una evaluación general del documento y no cita un fragmento "
+        "textual. Para generar una propuesta con IA, escribí o pegá el fragmento del material que "
+        "querés adaptar."
+    )
 
 
 def resolve_fragment(
@@ -163,10 +186,7 @@ def resolve_fragment(
     """
     original = barrier.original_text.strip()
     if _is_placeholder(original):
-        raise FragmentRequiredError(
-            f"La barrera '{barrier.id}' es una evaluación global y no cita un fragmento del material: "
-            "enviá en 'fragment' el texto que querés adaptar."
-        )
+        raise FragmentRequiredError(_global_barrier_message(barrier))
 
     warnings: list[str] = []
     if barrier.fragment_found is False:
@@ -263,7 +283,12 @@ def _mock_output(fragment: str, adaptation_type: AdaptationType) -> AdaptationAI
 
 
 async def create_proposal(
-    request: AdaptationRequest, *, owner: str, mock: bool = False, dismissed_findings: list[str] | None = None,
+    request: AdaptationRequest,
+    *,
+    owner: str,
+    mock: bool = False,
+    dismissed_findings: list[str] | None = None,
+    limit: Callable[[], Awaitable[None]] | None = None,
 ) -> AdaptationProposal:
     # Issue #66: el material del diagnóstico ya pasó por el detector, pero el docente puede
     # escribir un fragmento nuevo. Se revisa antes de buscar el diagnóstico y de llamar a la IA.
@@ -280,13 +305,17 @@ async def create_proposal(
         )
 
     if request.fragment:
+        if _is_placeholder(request.fragment):
+            raise FragmentRequiredError(_global_barrier_message(barrier))
         fragment, warnings = request.fragment.strip(), []
     else:
         fragment, warnings = resolve_fragment(barrier, extracted_text, request.adaptation_type)
 
-    # Una propuesta pendiente por barrera: se controla antes de llamar a la IA (no gasta cuota)
+    # Una propuesta pendiente por barrera: se controla antes del rate limit y de llamar a la IA
     reserved = await _reserve_barrier(request.analysis_id, barrier.id)
     try:
+        if limit is not None:
+            await limit()
         return await _generate_and_save(
             request, barrier, analysis, extracted_text, fragment, warnings, owner=owner, mock=mock,
         )

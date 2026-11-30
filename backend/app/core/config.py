@@ -207,12 +207,12 @@ class Settings(BaseSettings):
     # --- Rate limit de los endpoints que consumen IA real (app/core/rate_limit.py) ---
     # Ventanas deslizantes en memoria; las llamadas con ?mock=true no cuentan.
     # 0 desactiva ese límite. El global protege la cuota aunque se falsee la IP.
-    AI_RATE_LIMIT_PER_IP_MINUTE: int = Field(default=5, ge=0)
-    AI_RATE_LIMIT_PER_IP_DAY: int = Field(default=50, ge=0)
+    AI_RATE_LIMIT_PER_IP_MINUTE: int = Field(default=15, ge=0)
+    AI_RATE_LIMIT_PER_IP_DAY: int = Field(default=100, ge=0)
     # Por usuario autenticado (docente con token o persona logueada en la web de pruebas, Issue #61)
-    AI_RATE_LIMIT_PER_USER_MINUTE: int = Field(default=5, ge=0)
-    AI_RATE_LIMIT_PER_USER_DAY: int = Field(default=50, ge=0)
-    AI_RATE_LIMIT_GLOBAL_MINUTE: int = Field(default=20, ge=0)
+    AI_RATE_LIMIT_PER_USER_MINUTE: int = Field(default=15, ge=0)
+    AI_RATE_LIMIT_PER_USER_DAY: int = Field(default=100, ge=0)
+    AI_RATE_LIMIT_GLOBAL_MINUTE: int = Field(default=40, ge=0)
     AI_RATE_LIMIT_GLOBAL_DAY: int = Field(default=500, ge=0)
     # Transformar material (Issue #116): además de los límites de IA, un tope diario por usuario
     # (o por IP sin login) y por formato. El audio es más caro que el texto (TTS, Issue #121).

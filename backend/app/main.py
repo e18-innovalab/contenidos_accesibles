@@ -118,6 +118,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After", "X-Audio-Duration", "X-Audio-Chunks", "X-TTS-Model"],
 )
 
 # Registro unificado de rutas bajo el prefijo /api/v1
