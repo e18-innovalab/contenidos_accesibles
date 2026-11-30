@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bookmark,
-  Camera,
   Check,
   CheckCircle2,
   Download,
   ExternalLink,
+  FileArchive,
   FileText,
   GitBranch,
   Headphones,
@@ -25,13 +25,13 @@ import {
 } from 'lucide-react';
 import {
   ApiError,
+  createShareLink,
   createTransformation,
   decideTransformation,
   exportTransformation,
   getDownloadUrl,
   getTransformation,
   retryTransformationFile,
-  synthesizeTestAudio,
   uploadFile,
 } from '../../services/api';
 import type {
@@ -41,6 +41,7 @@ import type {
   TransformationFormat,
   TransformationResponse,
 } from '../../types/analysis';
+import { ACCEPT_ATTRIBUTE, validateFile } from '../../utils/fileValidation';
 
 export interface TransformMaterialSource {
   fileId?: string | null;
@@ -51,7 +52,6 @@ export interface TransformMaterialSource {
 
 export interface TransformMaterialViewProps {
   initialSource?: TransformMaterialSource | null;
-  useMockByDefault?: boolean;
   onSourceChange?: (source: TransformMaterialSource | null) => void;
 }
 
@@ -102,6 +102,33 @@ const FORMAT_CARDS: FormatCardItem[] = [
     Icon: ImageOff,
   },
 ];
+
+// Formatos válidos que acepta GET /api/v1/transformations/{id}/export en el backend
+const EXPORT_FORMATS_BY_TYPE: Record<
+  TransformationFormat,
+  { value: string; label: string }[]
+> = {
+  infographic: [
+    { value: 'png', label: 'Imagen PNG (.png)' },
+    { value: 'pdf', label: 'PDF (.pdf)' },
+    { value: 'svg', label: 'Vector SVG (.svg)' },
+    { value: 'md', label: 'Texto Markdown (.md)' },
+  ],
+  no_images: [
+    { value: 'docx', label: 'Word (.docx)' },
+    { value: 'pdf', label: 'PDF (.pdf)' },
+    { value: 'md', label: 'Markdown (.md)' },
+    { value: 'txt', label: 'Texto (.txt)' },
+  ],
+  mind_map: [
+    { value: 'md', label: 'Markdown (.md)' },
+    { value: 'txt', label: 'Texto (.txt)' },
+  ],
+  audio: [
+    { value: 'txt', label: 'Transcripción (.txt)' },
+    { value: 'md', label: 'Transcripción (.md)' },
+  ],
+};
 
 interface ParsedSectionItem {
   text: string;
@@ -246,7 +273,7 @@ function parseTransformationPayload(
 
     return {
       title,
-      summary: 'Guion narrado listo para revisar o convertir a audio.',
+      summary: 'Guion narrado listo para revisar y generar el audio completo.',
       items,
     };
   }
@@ -307,7 +334,7 @@ function findMediaUrl(
     if (mediaKind === 'audio') {
       if (
         item.content_type?.startsWith('audio/') ||
-        /\.(mp3|wav|ogg|m4a|webm|zip)(\?|$)/i.test(item.preview_url)
+        /\.(mp3|wav|ogg|m4a|webm)(\?|$)/i.test(item.preview_url)
       ) {
         return item.preview_url;
       }
@@ -316,45 +343,30 @@ function findMediaUrl(
     }
   }
 
-  if (job.views) {
-    for (const val of Object.values(job.views)) {
-      if (typeof val === 'string' && /^https?:\/\//i.test(val)) {
-        if (
-          mediaKind !== 'audio' ||
-          /\.(mp3|wav|ogg|m4a|webm|zip)(\?|$)/i.test(val)
-        ) {
-          return val;
-        }
-      }
-    }
-  }
-
   return null;
 }
 
 export function TransformMaterialView({
   initialSource = null,
-  useMockByDefault = true,
   onSourceChange,
 }: TransformMaterialViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [source, setSource] = useState<TransformMaterialSource | null>(
     initialSource,
   );
   const [selectedFormat, setSelectedFormat] =
     useState<TransformationFormat | null>(null);
+  const [exportFormat, setExportFormat] = useState<string>('png');
 
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeciding, setIsDeciding] = useState(false);
   const [isRetryingFile, setIsRetryingFile] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [isSynthesizingAudio, setIsSynthesizingAudio] = useState(false);
-  const [ttsAudioUrl, setTtsAudioUrl] = useState<string | null>(null);
 
   const [originalDownloadUrl, setOriginalDownloadUrl] = useState<string | null>(
     null,
@@ -388,13 +400,30 @@ export function TransformMaterialView({
   }, [source?.fileId]);
 
   useEffect(() => {
+    if (job?.format) {
+      const options = EXPORT_FORMATS_BY_TYPE[job.format];
+      if (options?.length) {
+        setExportFormat(options[0].value);
+      }
+    }
+  }, [job?.format]);
+
+  // Crea un Blob URL seguro para previsualizar el SVG real de la infografía devuelto por el backend
+  const svgPreviewUrl = useMemo(() => {
+    const svg = job?.format === 'infographic' ? job.views?.svg : null;
+    if (!svg) return null;
+    return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  }, [job?.format, job?.views?.svg]);
+
+  useEffect(() => {
     return () => {
-      if (ttsAudioUrl) {
-        URL.revokeObjectURL(ttsAudioUrl);
+      if (svgPreviewUrl) {
+        URL.revokeObjectURL(svgPreviewUrl);
       }
     };
-  }, [ttsAudioUrl]);
+  }, [svgPreviewUrl]);
 
+  // Polling de estado mientras el backend genera el resultado o el audio diferido
   useEffect(() => {
     if (!job) return;
     if (job.status !== 'pending' && job.status !== 'processing') return;
@@ -415,13 +444,6 @@ export function TransformMaterialView({
 
     return () => window.clearInterval(timer);
   }, [job]);
-
-  const clearGeneratedAudio = () => {
-    if (ttsAudioUrl) {
-      URL.revokeObjectURL(ttsAudioUrl);
-      setTtsAudioUrl(null);
-    }
-  };
 
   const handleOpenOriginalFile = async () => {
     const fileId =
@@ -455,10 +477,18 @@ export function TransformMaterialView({
   };
 
   const processSelectedFile = async (file: File) => {
+    const check = validateFile(file);
+    if (!check.ok) {
+      setErrorMessage(check.message);
+      return;
+    }
+
     setErrorMessage(null);
     setFeedbackNotice(null);
     setDecisionStatus(null);
-    clearGeneratedAudio();
+    setDismissedIds([]);
+    setSensitiveFindings([]);
+    setSensitiveAlertOpen(false);
     setJob(null);
     setCompareTab('transformation');
     setIsUploadingFile(true);
@@ -521,7 +551,6 @@ export function TransformMaterialView({
     setErrorMessage(null);
     setFeedbackNotice(null);
     setDecisionStatus(null);
-    clearGeneratedAudio();
     setJob(null);
     setCompareTab('transformation');
     setIsSubmitting(true);
@@ -536,7 +565,7 @@ export function TransformMaterialView({
           analysis_id: source.analysisId ?? null,
         },
         {
-          mock: useMockByDefault,
+          mock: false,
           dismissed: activeDismissed.length > 0 ? activeDismissed : undefined,
         },
       );
@@ -575,8 +604,14 @@ export function TransformMaterialView({
     await startTransformation(nextDismissed);
   };
 
-  const handleSaveDecision = async () => {
-    if (!job) return;
+  const handleSaveDecision = async (): Promise<TransformationResponse | null> => {
+    if (!job) return null;
+    if (job.review_status === 'aceptada' || job.review_status === 'editada') {
+      return job;
+    }
+    setIsDeciding(true);
+    setErrorMessage(null);
+    setFeedbackNotice(null);
     try {
       const updated = await decideTransformation(job.transformation_id, {
         decision: 'aceptada',
@@ -585,105 +620,145 @@ export function TransformMaterialView({
         setJob(updated);
       }
       setDecisionStatus('aceptada');
-      setFeedbackNotice('Transformación guardada correctamente.');
+      setFeedbackNotice(
+        job.format === 'audio'
+          ? 'Guion aceptado. El servidor está generando el audio completo en MP3 y los capítulos...'
+          : 'Transformación guardada correctamente.',
+      );
+      return updated ?? job;
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
       } else {
         setErrorMessage('No se pudo guardar la transformación.');
       }
+      return null;
+    } finally {
+      setIsDeciding(false);
     }
   };
 
   const handleRetryFile = async () => {
     if (!job) return;
     setIsRetryingFile(true);
+    setErrorMessage(null);
     setFeedbackNotice(null);
     try {
       const updated = await retryTransformationFile(job.transformation_id);
       setJob(updated);
-      setFeedbackNotice('Se actualizó el estado del archivo de la transformación.');
+      setFeedbackNotice('Reintentando la generación del audio en el servidor...');
     } catch (err) {
       if (err instanceof ApiError) {
-        setFeedbackNotice(err.message);
+        setErrorMessage(err.message);
       } else {
-        setFeedbackNotice('No se pudo generar o reintentar el archivo.');
+        setErrorMessage('No se pudo reintentar la generación del archivo.');
       }
     } finally {
       setIsRetryingFile(false);
     }
   };
 
-  const handleSynthesizeAudio = async (scriptText: string) => {
-    setIsSynthesizingAudio(true);
+  const handleDownloadStoredFile = async (fileId: string) => {
+    setIsExporting(true);
     setFeedbackNotice(null);
     try {
-      const result = await synthesizeTestAudio(scriptText, {
-        mock: useMockByDefault,
-      });
-      clearGeneratedAudio();
-      setTtsAudioUrl(result.audioUrl);
-      setFeedbackNotice('Audio generado listo para reproducir.');
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setFeedbackNotice(err.message);
+      const res = await getDownloadUrl(fileId);
+      if (res?.download?.url) {
+        window.open(res.download.url, '_blank', 'noopener,noreferrer');
       } else {
-        setFeedbackNotice('No se pudo generar el audio en este momento.');
+        setFeedbackNotice('No se pudo obtener la URL de descarga.');
       }
+    } catch (err) {
+      setFeedbackNotice(
+        err instanceof ApiError ? err.message : 'No se pudo descargar el archivo.',
+      );
     } finally {
-      setIsSynthesizingAudio(false);
+      setIsExporting(false);
     }
   };
 
   const handleExportLink = async (mode: 'download' | 'share') => {
     if (!job) return;
-    const directUrl =
-      job.format === 'audio'
-        ? findMediaUrl(job, 'audio') || ttsAudioUrl || findMediaUrl(job, 'any')
-        : findMediaUrl(job, 'any');
-
-    if (directUrl) {
-      if (mode === 'share' && navigator.clipboard) {
-        await navigator.clipboard.writeText(directUrl);
-        setFeedbackNotice('Enlace copiado al portapapeles.');
-      } else {
-        window.open(directUrl, '_blank', 'noopener,noreferrer');
-      }
-      return;
-    }
-
     setIsExporting(true);
+    setFeedbackNotice(null);
+    setErrorMessage(null);
+
     try {
-      const targetFormat = job.format === 'audio' ? 'mp3' : 'txt';
+      // El backend solo permite exportar o registrar en /files una transformación aceptada/editada
+      let activeJob = job;
+      if (activeJob.review_status === 'pendiente') {
+        const accepted = await decideTransformation(activeJob.transformation_id, {
+          decision: 'aceptada',
+        });
+        activeJob = accepted;
+        setJob(accepted);
+        setDecisionStatus('aceptada');
+
+        // En audio, aceptar dispara la síntesis real asíncrona en el backend
+        if (accepted.format === 'audio' && accepted.status === 'processing') {
+          setFeedbackNotice(
+            'Guion aceptado. Estamos generando el audio MP3 en el servidor; cuando termine vas a poder descargarlo o compartirlo.',
+          );
+          return;
+        }
+      }
+
+      // Si el formato ya tiene un archivo registrado en /files (p. ej. audio MP3)
+      if (activeJob.format === 'audio' && activeJob.file?.file_id) {
+        if (mode === 'share') {
+          const share = await createShareLink(activeJob.file.file_id);
+          if (navigator.clipboard) {
+            await navigator.clipboard.writeText(share.url);
+            setFeedbackNotice(`Enlace revocable copiado al portapapeles: ${share.url}`);
+          } else {
+            setFeedbackNotice(`Enlace para compartir: ${share.url}`);
+          }
+          return;
+        }
+        const dl = await getDownloadUrl(activeJob.file.file_id);
+        if (dl?.download?.url) {
+          window.open(dl.download.url, '_blank', 'noopener,noreferrer');
+          return;
+        }
+      }
+
+      // Exportación real desde GET /api/v1/transformations/{id}/export?format=...&delivery=link
+      const validOptions = EXPORT_FORMATS_BY_TYPE[activeJob.format];
+      const formatToExport = validOptions.some((o) => o.value === exportFormat)
+        ? exportFormat
+        : validOptions[0].value;
+
       const exported = await exportTransformation(
-        job.transformation_id,
-        targetFormat,
+        activeJob.transformation_id,
+        formatToExport,
         'link',
       );
+
+      if (mode === 'share') {
+        const fileId = exported?.file?.file_id;
+        if (fileId) {
+          const share = await createShareLink(fileId);
+          if (navigator.clipboard) {
+            await navigator.clipboard.writeText(share.url);
+            setFeedbackNotice(`Enlace revocable copiado al portapapeles: ${share.url}`);
+          } else {
+            setFeedbackNotice(`Enlace para compartir: ${share.url}`);
+          }
+          return;
+        }
+      }
+
       const url = exported?.download?.url;
       if (url) {
-        if (mode === 'share' && navigator.clipboard) {
-          await navigator.clipboard.writeText(url);
-          setFeedbackNotice('Enlace de exportación copiado al portapapeles.');
-        } else {
-          window.open(url, '_blank', 'noopener,noreferrer');
-        }
+        window.open(url, '_blank', 'noopener,noreferrer');
       } else {
-        setFeedbackNotice(
-          mode === 'share'
-            ? 'Resultado listo para revisar.'
-            : 'Este formato no devolvió un archivo descargable todavía.',
-        );
+        setFeedbackNotice('El servidor no devolvió un enlace descargable para este formato.');
       }
     } catch (err) {
       if (err instanceof ApiError) {
         setFeedbackNotice(err.message);
       } else {
-        setFeedbackNotice(
-          mode === 'share'
-            ? 'Resultado listo para revisar.'
-            : 'No se pudo exportar el resultado.',
-        );
+        setFeedbackNotice('No se pudo exportar el resultado.');
       }
     } finally {
       setIsExporting(false);
@@ -691,7 +766,6 @@ export function TransformMaterialView({
   };
 
   const handleBackToFormats = () => {
-    clearGeneratedAudio();
     setJob(null);
     setErrorMessage(null);
     setFeedbackNotice(null);
@@ -717,7 +791,7 @@ export function TransformMaterialView({
   const SelectedIcon = selectedCard?.Icon;
 
   if (isReadyWithResult && job) {
-    const audioUrl = findMediaUrl(job, 'audio') || ttsAudioUrl;
+    const audioUrl = findMediaUrl(job, 'audio');
     const anyUrl = findMediaUrl(job, 'any');
     const payload = job.final_result ?? job.edited_result ?? job.result;
     const parsed = parseTransformationPayload(job.format, payload, job.views);
@@ -726,11 +800,12 @@ export function TransformMaterialView({
       source?.filename?.replace(/\.[^/.]+$/, '') ||
       selectedCard?.title ||
       job.format;
-
-    const ttsScriptText =
-      [parsed.summary, ...parsed.items.map((i) => i.text)]
-        .filter(Boolean)
-        .join('. ') || `Resumen del material ${displayTitle}`;
+    const isAccepted =
+      decisionStatus === 'aceptada' ||
+      job.review_status === 'aceptada' ||
+      job.review_status === 'editada';
+    const exportOptions = EXPORT_FORMATS_BY_TYPE[job.format];
+    const chaptersExtra = job.extra_files?.[0] ?? null;
 
     const canOpenOriginal = Boolean(
       source?.fileId || job.source?.type === 'file',
@@ -752,31 +827,57 @@ export function TransformMaterialView({
             <button
               type="button"
               className="via-btn via-btn-outline"
+              disabled={isDeciding || isAccepted}
               onClick={() => void handleSaveDecision()}
             >
               <Bookmark size={15} />
               <span>
-                {decisionStatus === 'aceptada' ||
-                job.review_status === 'aceptada'
-                  ? 'Guardado'
-                  : 'Guardar'}
+                {isDeciding
+                  ? 'Guardando...'
+                  : isAccepted
+                    ? 'Guardado'
+                    : job.format === 'audio'
+                      ? 'Aceptar y generar audio'
+                      : 'Guardar'}
+              </span>
+            </button>
+
+            {!(job.format === 'audio' && job.file?.file_id) && (
+              <select
+                aria-label="Formato de exportación"
+                className="via-adaptation-select"
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value)}
+                disabled={isExporting}
+              >
+                {exportOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              className="via-btn via-btn-primary"
+              disabled={isExporting || isDeciding}
+              onClick={() => void handleExportLink('download')}
+            >
+              <Download size={15} />
+              <span>
+                {isExporting
+                  ? 'Exportando...'
+                  : job.format === 'audio' && job.file?.file_id
+                    ? 'Descargar MP3'
+                    : 'Descargar'}
               </span>
             </button>
 
             <button
               type="button"
-              className="via-btn via-btn-primary"
-              disabled={isExporting}
-              onClick={() => void handleExportLink('download')}
-            >
-              <Download size={15} />
-              <span>{isExporting ? 'Exportando...' : 'Descargar'}</span>
-            </button>
-
-            <button
-              type="button"
               className="via-btn via-btn-accent"
-              disabled={isExporting}
+              disabled={isExporting || isDeciding}
               onClick={() => void handleExportLink('share')}
             >
               <Share2 size={15} />
@@ -823,9 +924,21 @@ export function TransformMaterialView({
           </div>
         </section>
 
+        {errorMessage && (
+          <div className="via-error-box" role="alert">
+            {errorMessage}
+          </div>
+        )}
+
         {feedbackNotice && (
           <div className="via-notice-banner" role="status">
             {feedbackNotice}
+          </div>
+        )}
+
+        {job.warnings && job.warnings.length > 0 && (
+          <div className="via-notice-banner" role="status">
+            {job.warnings.join(' ')}
           </div>
         )}
 
@@ -908,13 +1021,28 @@ export function TransformMaterialView({
                     <div className="via-audio-box">
                       <div className="via-audio-meta">
                         <strong>{source?.filename || displayTitle}</strong>
-                        <span>Narración accesible</span>
+                        <span>Narración accesible lista (MP3)</span>
                       </div>
                       <audio
                         controls
                         src={audioUrl}
                         className="via-audio-player"
                       />
+                      {chaptersExtra?.file_id && (
+                        <div className="via-alert-actions" style={{ marginTop: '10px' }}>
+                          <button
+                            type="button"
+                            className="via-btn via-btn-outline via-btn-sm"
+                            disabled={isExporting}
+                            onClick={() =>
+                              void handleDownloadStoredFile(chaptersExtra.file_id!)
+                            }
+                          >
+                            <FileArchive size={14} />
+                            <span>Descargar capítulos por sección (.zip)</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -922,50 +1050,47 @@ export function TransformMaterialView({
                     <div className="via-audio-box">
                       <div className="via-audio-meta">
                         <strong>{source?.filename || displayTitle}</strong>
-                        <span>Guion listo — audio pendiente o bajo demanda</span>
+                        <span>Guion listo para revisión</span>
                       </div>
                       <p className="via-empty-result-note">
-                        El backend devuelve primero el guion revisable. Podés
-                        sintetizar un audio de prueba con TTS o reintentar el
-                        archivo asociado.
+                        Revisá el guion de abajo. Cuando lo aceptes, el backend
+                        sintetizará el audio completo en MP3 y un archivo ZIP con
+                        cada sección por separado.
                       </p>
                       <div className="via-alert-actions">
                         <button
                           type="button"
                           className="via-btn via-btn-primary"
-                          disabled={isSynthesizingAudio}
-                          onClick={() =>
-                            void handleSynthesizeAudio(ttsScriptText)
-                          }
+                          disabled={isDeciding || isAccepted}
+                          onClick={() => void handleSaveDecision()}
                         >
                           <Volume2
                             size={14}
-                            className={isSynthesizingAudio ? 'via-spin' : ''}
+                            className={isDeciding ? 'via-spin' : ''}
                           />
                           <span>
-                            {isSynthesizingAudio
-                              ? 'Generando audio...'
-                              : 'Generar audio con TTS'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          className="via-btn via-btn-outline"
-                          disabled={isRetryingFile}
-                          onClick={() => void handleRetryFile()}
-                        >
-                          <RefreshCw
-                            size={14}
-                            className={isRetryingFile ? 'via-spin' : ''}
-                          />
-                          <span>
-                            {isRetryingFile
-                              ? 'Solicitando archivo...'
-                              : 'Reintentar archivo'}
+                            {isDeciding
+                              ? 'Iniciando generación de audio...'
+                              : 'Aceptar guion y generar audio MP3'}
                           </span>
                         </button>
                       </div>
+                    </div>
+                  )}
+
+                  {job.format === 'infographic' && svgPreviewUrl && (
+                    <div style={{ marginBottom: '20px', textAlign: 'center' }}>
+                      <img
+                        src={svgPreviewUrl}
+                        alt={`Vista previa de la infografía: ${displayTitle}`}
+                        style={{
+                          maxWidth: '100%',
+                          height: 'auto',
+                          borderRadius: '10px',
+                          border: '1px solid #e2e8f0',
+                          backgroundColor: '#ffffff',
+                        }}
+                      />
                     </div>
                   )}
 
@@ -1012,6 +1137,7 @@ export function TransformMaterialView({
 
                   {job.format !== 'audio' &&
                     !anyUrl &&
+                    !svgPreviewUrl &&
                     parsed.items.length === 0 &&
                     !parsed.summary && (
                       <p className="via-empty-result-note">
@@ -1032,15 +1158,7 @@ export function TransformMaterialView({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.pptx,.txt,.md"
-        onChange={handleFileChange}
-        style={{ display: 'none' }}
-      />
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
+        accept={ACCEPT_ATTRIBUTE}
         onChange={handleFileChange}
         style={{ display: 'none' }}
       />
@@ -1057,15 +1175,24 @@ export function TransformMaterialView({
                 alumnos!
               </p>
               {sensitiveFindings.length > 0 && (
-                <div className="via-alert-actions">
-                  <button
-                    type="button"
-                    className="via-btn via-btn-secondary"
-                    onClick={handleDismissFindingsAndRetry}
-                  >
-                    Marcar hallazgos como no sensibles y reintentar
-                  </button>
-                </div>
+                <>
+                  <ul style={{ margin: '8px 0', paddingLeft: '18px', fontSize: '0.85rem' }}>
+                    {sensitiveFindings.map((f) => (
+                      <li key={f.id}>
+                        <strong>{f.label}:</strong> {f.masked} (línea {f.line})
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="via-alert-actions">
+                    <button
+                      type="button"
+                      className="via-btn via-btn-secondary"
+                      onClick={handleDismissFindingsAndRetry}
+                    >
+                      Marcar hallazgos como no sensibles y reintentar
+                    </button>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -1186,7 +1313,7 @@ export function TransformMaterialView({
               Arrastrá y soltá tu archivo acá
             </div>
             <p className="via-dropzone-sub">
-              También podés buscarlo en tu computadora o sacarle una foto.
+              También podés buscarlo en tu computadora.
             </p>
 
             <div className="via-dropzone-actions">
@@ -1202,20 +1329,10 @@ export function TransformMaterialView({
                     : '+ Seleccionar archivo'}
                 </span>
               </button>
-
-              <button
-                type="button"
-                className="via-btn via-btn-accent"
-                disabled={isUploadingFile}
-                onClick={() => cameraInputRef.current?.click()}
-              >
-                <Camera size={16} />
-                <span>Sacar foto</span>
-              </button>
             </div>
 
             <span className="via-dropzone-hint">
-              Formatos permitidos: PDF, DOC, DOCX, PPT y PPTX
+              Formatos permitidos: PDF (.pdf), Word (.docx) y PowerPoint (.pptx) · Máximo 10 MB
             </span>
           </div>
         )}
@@ -1295,13 +1412,19 @@ export function TransformMaterialView({
         <section className="via-job-status-card" aria-live="polite">
           <div className="via-job-status-header">
             <div className="via-job-status-title">
-              <Loader2 size={18} className="via-spin" />
+              {job.status === 'failed' ? (
+                <AlertTriangle size={18} />
+              ) : (
+                <Loader2 size={18} className="via-spin" />
+              )}
               <div>
                 <strong>
                   {job.status === 'pending'
                     ? 'Preparando transformación'
                     : job.status === 'processing'
-                      ? 'Generando material'
+                      ? job.format === 'audio' && job.review_status !== 'pendiente'
+                        ? 'Generando archivo de audio (MP3)'
+                        : 'Generando material'
                       : 'Error en la transformación'}
                   {selectedCard ? ` — ${selectedCard.title}` : ''}
                 </strong>
@@ -1309,8 +1432,11 @@ export function TransformMaterialView({
                   {job.status === 'pending'
                     ? 'Tu solicitud está en cola y comenzará en unos segundos.'
                     : job.status === 'processing'
-                      ? 'Estamos adaptando el contenido según el formato elegido.'
-                      : 'No se pudo completar el proceso con este archivo.'}
+                      ? job.format === 'audio' && job.review_status !== 'pendiente'
+                        ? 'El servidor está sintetizando la narración en MP3 y los capítulos.'
+                        : 'Estamos adaptando el contenido según el formato elegido.'
+                      : job.error?.message ||
+                        'No se pudo completar el proceso con este archivo.'}
                 </p>
               </div>
             </div>
@@ -1320,6 +1446,26 @@ export function TransformMaterialView({
                 {job.progress.done} / {job.progress.total}
               </span>
             )}
+
+            {job.status === 'failed' &&
+              job.format === 'audio' &&
+              (job.review_status === 'aceptada' ||
+                job.review_status === 'editada') && (
+                <button
+                  type="button"
+                  className="via-btn via-btn-outline via-btn-sm"
+                  disabled={isRetryingFile}
+                  onClick={() => void handleRetryFile()}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={isRetryingFile ? 'via-spin' : ''}
+                  />
+                  <span>
+                    {isRetryingFile ? 'Reintentando...' : 'Reintentar audio'}
+                  </span>
+                </button>
+              )}
           </div>
         </section>
       )}

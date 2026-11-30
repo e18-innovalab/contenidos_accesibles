@@ -156,10 +156,17 @@ export function parseApiError(
       ? 'Error interno en el servidor. Intentá nuevamente en unos instantes.'
       : `Ha ocurrido un error al procesar la solicitud (${status}).`);
 
-  const parsedRetry =
+  const headerRetry =
     retryAfterHeader && !Number.isNaN(Number(retryAfterHeader))
       ? Number(retryAfterHeader)
       : null;
+
+  const extractRetryFromText = (text: string): number | null => {
+    const match = text.match(/en\s+(\d+)\s*s\b/i);
+    if (!match) return null;
+    const secs = Number(match[1]);
+    return Number.isFinite(secs) && secs > 0 ? secs : null;
+  };
 
   if (isRecord(rawBody)) {
     const rawDetail = rawBody.detail;
@@ -208,6 +215,9 @@ export function parseApiError(
         ? (rawDetail as ErrorDetail)
         : (rawBody as ErrorDetailObject);
 
+    const parsedRetry =
+      headerRetry ?? (status === 429 ? extractRetryFromText(message) : null);
+
     return new ApiError({
       status,
       code,
@@ -225,6 +235,8 @@ export function parseApiError(
     // Si el servidor devolvió una página HTML (p. ej. 502/504 de proxy), usar el mensaje en español
     const isHtml = trimmed.startsWith('<') && trimmed.endsWith('>');
     const message = isHtml ? defaultMessage : trimmed;
+    const parsedRetry =
+      headerRetry ?? (status === 429 ? extractRetryFromText(message) : null);
     return new ApiError({
       status,
       code: defaultCode,
@@ -239,7 +251,7 @@ export function parseApiError(
     code: defaultCode,
     message: defaultMessage,
     detail: null,
-    retryAfterSeconds: parsedRetry,
+    retryAfterSeconds: headerRetry,
   });
 }
 
@@ -761,11 +773,11 @@ export async function getAnalysisById(
 }
 
 /**
-- Alias retrocompatible de `analyzeSample` (por defecto `useMock = true` para no alterar llamadas existentes).
+- Alias retrocompatible de `analyzeSample` (siempre en modo real por defecto).
  */
 export async function analyzeText(
   text: string,
-  useMock: boolean = true,
+  useMock: boolean = false,
   dismissed?: string[],
 ): Promise<AccessibilityAnalysisResponse> {
   return analyzeSample(text, { mock: useMock, dismissed });
@@ -776,7 +788,7 @@ export async function analyzeText(
  */
 export async function analyzePdf(
   file: File,
-  useMock: boolean = true,
+  useMock: boolean = false,
   options?: Omit<AnalysisQueryOptions, 'mock'>,
 ): Promise<AccessibilityAnalysisResponse> {
   return analyzeMultipartFile(file, {
@@ -1148,4 +1160,42 @@ export async function getMyMetrics(
   return apiRequest<import('../types/analysis').UserMetricsResponse>('/metrics', {
     query: { range, tz_offset: tzOffset },
   });
+}
+
+// ============================================================================
+// Salud, Privacidad y Configuración (/api/v1/health, /privacy/policy, /settings)
+// ============================================================================
+
+export async function getBackendHealth(): Promise<
+  import('../types/analysis').HealthCheckResponse
+> {
+  return apiRequest<import('../types/analysis').HealthCheckResponse>('/health');
+}
+
+export async function getPrivacyPolicy(): Promise<
+  import('../types/analysis').PrivacyPolicyResponse
+> {
+  return apiRequest<import('../types/analysis').PrivacyPolicyResponse>(
+    '/privacy/policy',
+  );
+}
+
+export async function getRetentionSettings(): Promise<
+  import('../types/analysis').RetentionInfo
+> {
+  return apiRequest<import('../types/analysis').RetentionInfo>(
+    '/settings/retention',
+  );
+}
+
+export async function updateRetentionSettings(
+  hours: number,
+): Promise<import('../types/analysis').RetentionInfo> {
+  return apiRequest<import('../types/analysis').RetentionInfo>(
+    '/settings/retention',
+    {
+      method: 'PUT',
+      body: { hours },
+    },
+  );
 }

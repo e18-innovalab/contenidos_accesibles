@@ -12,11 +12,11 @@ import { TransformMaterialView } from './components/views/TransformMaterialView'
 import { AppLayout } from './components/layout/AppLayout';
 import type { NavSectionId } from './components/layout/Sidebar';
 import type { AnalysisStage } from './components/layout/Topbar';
-import { SectionPlaceholder } from './components/views/SectionPlaceholders';
 import { HomeView } from './components/HomeView';
 import { LoginView } from './components/views/LoginView';
 import { MetricsView } from './components/views/MetricsView';
 import { MyMaterialsView } from './components/views/MyMaterialsView';
+import { SettingsView } from './components/views/SettingsView';
 import {
   ApiError,
   analyzeFileById,
@@ -28,8 +28,13 @@ import type {
   AccessibilityAnalysisResponse,
   AdaptationProposal,
   FileInfo,
+  SensitiveFinding,
 } from './types/analysis';
 import { getFileCacheKey } from './utils/fileValidation';
+import {
+  applyAccessibilityPreferences,
+  loadUserPreferences,
+} from './utils/userPreferences';
 
 const VALID_SECTIONS: NavSectionId[] = [
   'inicio',
@@ -54,6 +59,11 @@ interface UploadedFileCache {
   expiresAt: string;
 }
 
+type PendingSensitiveRetry =
+  | { kind: 'file'; file: File }
+  | { kind: 'stored_file'; file: FileInfo }
+  | { kind: 'text'; text: string };
+
 export function App() {
   if (window.location.pathname.includes('/sso-callback')) {
     return <AuthenticateWithRedirectCallback />;
@@ -61,11 +71,19 @@ export function App() {
 
   const { getToken, isSignedIn, isLoaded } = useAuth();
 
+  // Configura el proveedor de token de forma síncrona antes de renderizar vistas hijas
+  // para evitar requests 401 al entrar directo a #/metricas, #/materiales o #/configuracion.
+  if (isLoaded) {
+    setAuthTokenProvider(isSignedIn ? () => getToken() : null);
+  }
+
   useEffect(() => {
-    if (isSignedIn) {
-      setAuthTokenProvider(() => getToken());
-    }
-  }, [isSignedIn, getToken]);
+    if (!isLoaded) return;
+    setAuthTokenProvider(isSignedIn ? () => getToken() : null);
+    return () => {
+      setAuthTokenProvider(null);
+    };
+  }, [isLoaded, isSignedIn, getToken]);
 
   const [activeSection, setActiveSection] = useState<NavSectionId>(getSectionFromHash);
   const [currentStage, setCurrentStage] = useState<AnalysisStage>('upload');
@@ -77,11 +95,19 @@ export function App() {
   const [originalSourceText, setOriginalSourceText] = useState<string>('');
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sensitiveUploadAlert, setSensitiveUploadAlert] = useState<boolean>(false);
+  const [sensitiveFindings, setSensitiveFindings] = useState<SensitiveFinding[]>([]);
+  const [dismissedFindingIds, setDismissedFindingIds] = useState<string[]>([]);
+  const [pendingSensitiveRetry, setPendingSensitiveRetry] =
+    useState<PendingSensitiveRetry | null>(null);
   const [authScreen, setAuthScreen] = useState<'landing' | 'login'>('landing');
   const [adaptedProposals, setAdaptedProposals] = useState<Record<string, AdaptationProposal>>({});
   const [hasAdaptedVersion, setHasAdaptedVersion] = useState<boolean>(false);
 
   const uploadedCacheRef = useRef<UploadedFileCache | null>(null);
+
+  useEffect(() => {
+    applyAccessibilityPreferences(loadUserPreferences());
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => setActiveSection(getSectionFromHash());
@@ -92,6 +118,13 @@ export function App() {
   function handleSelectSection(section: NavSectionId) {
     setActiveSection(section);
     window.location.hash = `#/${section}`;
+  }
+
+  function clearSensitiveState() {
+    setSensitiveUploadAlert(false);
+    setSensitiveFindings([]);
+    setDismissedFindingIds([]);
+    setPendingSensitiveRetry(null);
   }
 
   async function ensureFileUploaded(file: File): Promise<string> {
@@ -126,9 +159,14 @@ export function App() {
     return fileInfo.file_id;
   }
 
-  async function handleAnalyzeFile(file: File, useMock: boolean) {
+  async function handleAnalyzeFile(file: File, dismissed?: string[]) {
     setSourceFile(file);
     setSensitiveUploadAlert(false);
+    setSensitiveFindings([]);
+    if (!dismissed) {
+      setDismissedFindingIds([]);
+    }
+    setPendingSensitiveRetry(null);
     setLoading(true);
     setShowAnalysisProgress(true);
     setError(null);
@@ -139,15 +177,23 @@ export function App() {
     try {
       const fileId = await ensureFileUploaded(file);
       setProgress({ step: 'analyzing' });
-      const data = await analyzeFileById(fileId, { mock: useMock });
+      const data = await analyzeFileById(fileId, {
+        mock: false,
+        dismissed: dismissed && dismissed.length > 0 ? dismissed : undefined,
+      });
       setResults(data);
       setCurrentStage('results');
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        uploadedCacheRef.current = null;
+      }
       if (
         err instanceof ApiError &&
         (err.code === 'sensitive_data_detected' || (err.findings?.length ?? 0) > 0)
       ) {
         setSensitiveUploadAlert(true);
+        setSensitiveFindings(err.findings ?? []);
+        setPendingSensitiveRetry({ kind: 'file', file });
         setError(null);
       } else {
         setError(
@@ -164,7 +210,7 @@ export function App() {
   }
 
   // Re-analiza un archivo ya subido desde "Mis materiales" (Issue #153), sin volver a subirlo
-  async function handleReanalyzeStoredFile(file: FileInfo) {
+  async function handleReanalyzeStoredFile(file: FileInfo, dismissed?: string[]) {
     handleSelectSection('analisis');
     uploadedCacheRef.current = {
       key: `stored-${file.file_id}`,
@@ -174,6 +220,11 @@ export function App() {
     };
     setSourceFile(null);
     setSensitiveUploadAlert(false);
+    setSensitiveFindings([]);
+    if (!dismissed) {
+      setDismissedFindingIds([]);
+    }
+    setPendingSensitiveRetry(null);
     setLoading(true);
     setShowAnalysisProgress(true);
     setError(null);
@@ -182,15 +233,23 @@ export function App() {
     setAdaptedProposals({});
     setProgress({ step: 'analyzing' });
     try {
-      const data = await analyzeFileById(file.file_id, { mock: false });
+      const data = await analyzeFileById(file.file_id, {
+        mock: false,
+        dismissed: dismissed && dismissed.length > 0 ? dismissed : undefined,
+      });
       setResults(data);
       setCurrentStage('results');
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        uploadedCacheRef.current = null;
+      }
       if (
         err instanceof ApiError &&
         (err.code === 'sensitive_data_detected' || (err.findings?.length ?? 0) > 0)
       ) {
         setSensitiveUploadAlert(true);
+        setSensitiveFindings(err.findings ?? []);
+        setPendingSensitiveRetry({ kind: 'stored_file', file });
         setError(null);
       } else {
         setError(
@@ -206,9 +265,14 @@ export function App() {
     }
   }
 
-  async function handleAnalyzeText(text: string, useMock: boolean) {
+  async function handleAnalyzeText(text: string, dismissed?: string[]) {
     setSourceFile(null);
     setSensitiveUploadAlert(false);
+    setSensitiveFindings([]);
+    if (!dismissed) {
+      setDismissedFindingIds([]);
+    }
+    setPendingSensitiveRetry(null);
     setLoading(true);
     setShowAnalysisProgress(false);
     setError(null);
@@ -217,16 +281,48 @@ export function App() {
     setAdaptedProposals({});
     setProgress({ step: 'analyzing' });
     try {
-      const data = await analyzeSample(text, { mock: useMock });
+      const data = await analyzeSample(text, {
+        mock: false,
+        dismissed: dismissed && dismissed.length > 0 ? dismissed : undefined,
+      });
       setResults(data);
       setCurrentStage('results');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Error al procesar el texto.',
-      );
+      if (
+        err instanceof ApiError &&
+        (err.code === 'sensitive_data_detected' || (err.findings?.length ?? 0) > 0)
+      ) {
+        setSensitiveUploadAlert(true);
+        setSensitiveFindings(err.findings ?? []);
+        setPendingSensitiveRetry({ kind: 'text', text });
+        setError(null);
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Error al procesar el texto.',
+        );
+      }
     } finally {
       setLoading(false);
       setProgress(null);
+    }
+  }
+
+  async function handleDismissSensitiveAndRetry() {
+    if (!pendingSensitiveRetry) return;
+    const nextDismissed = Array.from(
+      new Set([
+        ...dismissedFindingIds,
+        ...sensitiveFindings.map((f) => f.id),
+      ]),
+    );
+    setDismissedFindingIds(nextDismissed);
+
+    if (pendingSensitiveRetry.kind === 'file') {
+      await handleAnalyzeFile(pendingSensitiveRetry.file, nextDismissed);
+    } else if (pendingSensitiveRetry.kind === 'stored_file') {
+      await handleReanalyzeStoredFile(pendingSensitiveRetry.file, nextDismissed);
+    } else {
+      await handleAnalyzeText(pendingSensitiveRetry.text, nextDismissed);
     }
   }
 
@@ -240,7 +336,7 @@ export function App() {
     setResults(null);
     setOriginalSourceText('');
     setSourceFile(null);
-    setSensitiveUploadAlert(false);
+    clearSensitiveState();
     setAdaptedProposals({});
     setHasAdaptedVersion(false);
     setError(null);
@@ -260,10 +356,7 @@ export function App() {
     return authScreen === 'login' ? (
       <LoginView onBackToLanding={() => setAuthScreen('landing')} />
     ) : (
-      <LandingPage
-        onLogin={() => setAuthScreen('login')}
-        onRegister={() => setAuthScreen('login')}
-      />
+      <LandingPage onLogin={() => setAuthScreen('login')} />
     );
   }
 
@@ -296,7 +389,7 @@ export function App() {
       hasResults={Boolean(results)}
       hasAdaptedVersion={hasAdaptedVersion}
       showSensitiveAlert={sensitiveUploadAlert}
-      onDismissSensitiveAlert={() => setSensitiveUploadAlert(false)}
+      onDismissSensitiveAlert={clearSensitiveState}
     >
       {activeSection === 'inicio' ? (
         <HomeView
@@ -323,12 +416,14 @@ export function App() {
         <MyMaterialsView
           onGoToAnalysis={() => handleSelectSection('analisis')}
           onReanalyze={(file) => void handleReanalyzeStoredFile(file)}
+          onFileDeleted={(fileId) => {
+            if (uploadedCacheRef.current?.fileId === fileId) {
+              uploadedCacheRef.current = null;
+            }
+          }}
         />
-      ) : activeSection !== 'analisis' ? (
-        <SectionPlaceholder
-          section={activeSection}
-          onGoToAnalysis={() => handleSelectSection('analisis')}
-        />
+      ) : activeSection === 'configuracion' ? (
+        <SettingsView />
       ) : (
         <>
           {error && (
@@ -345,15 +440,52 @@ export function App() {
             </div>
           )}
 
+          {sensitiveUploadAlert && sensitiveFindings.length > 0 && (
+            <div className="via-alert-banner" role="alert" style={{ marginBottom: '16px' }}>
+              <div className="via-alert-content">
+                <div>
+                  <strong>Se detectaron posibles datos personales en el material</strong>
+                  <ul style={{ margin: '8px 0', paddingLeft: '18px', fontSize: '0.88rem' }}>
+                    {sensitiveFindings.map((f) => (
+                      <li key={f.id}>
+                        <strong>{f.label}:</strong> {f.masked} (línea {f.line})
+                      </li>
+                    ))}
+                  </ul>
+                  {pendingSensitiveRetry && (
+                    <div className="via-alert-actions">
+                      <button
+                        type="button"
+                        className="via-btn via-btn-secondary via-btn-sm"
+                        disabled={loading}
+                        onClick={() => void handleDismissSensitiveAndRetry()}
+                      >
+                        Marcar hallazgos como no sensibles y analizar igual
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="via-icon-btn"
+                aria-label="Cerrar aviso de hallazgos sensibles"
+                onClick={clearSensitiveState}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {loading && showAnalysisProgress ? (
             <AnalysisProgressView />
           ) : currentStage === 'upload' || !results ? (
             <FileUploader
-              onAnalyzeFile={handleAnalyzeFile}
-              onAnalyzeText={handleAnalyzeText}
+              onAnalyzeFile={(file) => void handleAnalyzeFile(file)}
+              onAnalyzeText={(text) => void handleAnalyzeText(text)}
               onGoToTransform={() => handleSelectSection('transformar')}
               initialFile={sourceFile}
-              onClearSensitiveAlert={() => setSensitiveUploadAlert(false)}
+              onClearSensitiveAlert={clearSensitiveState}
               isLoading={loading}
               progress={progress}
             />

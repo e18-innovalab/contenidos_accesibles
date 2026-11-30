@@ -37,8 +37,8 @@ export interface UploadAnalysisProgress {
 }
 
 export interface FileUploaderProps {
-  onAnalyzeFile: (file: File, useMock: boolean) => void;
-  onAnalyzeText: (text: string, useMock: boolean) => void;
+  onAnalyzeFile: (file: File) => void;
+  onAnalyzeText: (text: string) => void;
   onGoToTransform?: () => void;
   initialFile?: File | null;
   onClearSensitiveAlert?: () => void;
@@ -193,14 +193,14 @@ export function FileUploader({
         setValidationError(check.message);
         return;
       }
-      onAnalyzeFile(selected.file, false);
+      onAnalyzeFile(selected.file);
     } else {
       const textError = validateText(text);
       if (textError) {
         setValidationError(textError);
         return;
       }
-      onAnalyzeText(text, false);
+      onAnalyzeText(text);
     }
   }
 

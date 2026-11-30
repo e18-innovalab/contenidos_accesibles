@@ -42,6 +42,7 @@ import { formatBytes, getFileExtension } from '../../utils/fileValidation';
 export interface MyMaterialsViewProps {
   onGoToAnalysis: () => void;
   onReanalyze: (file: FileInfo) => void;
+  onFileDeleted?: (fileId: string) => void;
 }
 
 type KindFilter = 'all' | FileKind;
@@ -175,7 +176,11 @@ async function copyToClipboard(text: string): Promise<boolean> {
 // Vista principal
 // ---------------------------------------------------------------------------
 
-export function MyMaterialsView({ onGoToAnalysis, onReanalyze }: MyMaterialsViewProps) {
+export function MyMaterialsView({
+  onGoToAnalysis,
+  onReanalyze,
+  onFileDeleted,
+}: MyMaterialsViewProps) {
   const [files, setFiles] = useState<FileInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -256,6 +261,7 @@ export function MyMaterialsView({ onGoToAnalysis, onReanalyze }: MyMaterialsView
     setFiles((prev) => prev.filter((f) => f.file_id !== fileId));
     setSelectedId(null);
     setNotice(`Se eliminó «${filename}».`);
+    onFileDeleted?.(fileId);
   }
 
   const totalLabel = `${visibleFiles.length} ${visibleFiles.length === 1 ? 'archivo' : 'archivos'}`;

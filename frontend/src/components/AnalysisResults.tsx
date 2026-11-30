@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -65,6 +65,29 @@ function isSevereBarrier(severity?: string): boolean {
   return normalized === 'barrera_detectada' || normalized === 'high' || normalized === 'alta';
 }
 
+function isPlaceholderFragment(text?: string | null): boolean {
+  const trimmed = (text ?? '').trim();
+  return !trimmed || (trimmed.startsWith('[') && trimmed.endsWith(']'));
+}
+
+function getGlobalBarrierHint(category: string): string {
+  const cat = (category || '').toLowerCase();
+  if (cat.includes('estructur')) {
+    return 'Esta barrera de estructura evalúa la organización general del documento (títulos, jerarquía o secciones) y no señala un párrafo puntual. Para pedir una propuesta con IA, pegá abajo el fragmento específico del material que querés reorganizar (mín. 10 caracteres).';
+  }
+  if (cat.includes('visual')) {
+    return 'Esta barrera de accesibilidad visual evalúa el formato del archivo (tipografía, contraste o imágenes) y no un fragmento de texto puntual. Corregila en el documento original o pegá abajo un fragmento concreto si querés adaptar su redacción (mín. 10 caracteres).';
+  }
+  return 'Esta barrera corresponde a una evaluación general del documento y no cita un fragmento textual. Para generar una propuesta con IA, pegá abajo el fragmento específico del material (mín. 10 caracteres).';
+}
+
+const BATCH_INTERVAL_MS = 1500;
+const MAX_RETRY_WAIT_SECONDS = 90;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 export function AnalysisResults({
   data,
   sourceFile,
@@ -81,12 +104,16 @@ export function AnalysisResults({
   const [selectedTypeByBarrier, setSelectedTypeByBarrier] = useState<Record<string, AdaptationType>>({});
   const [editableTextByBarrier, setEditableTextByBarrier] = useState<Record<string, string>>({});
   const [customFragmentByBarrier, setCustomFragmentByBarrier] = useState<Record<string, string>>({});
-  const [useMockAi, setUseMockAi] = useState<boolean>(false);
 
   // Estados de carga y error por barrera
   const [generatingByBarrier, setGeneratingByBarrier] = useState<Record<string, boolean>>({});
   const [savingByBarrier, setSavingByBarrier] = useState<Record<string, boolean>>({});
   const [errorByBarrier, setErrorByBarrier] = useState<Record<string, string | null>>({});
+  const [batchGenerating, setBatchGenerating] = useState<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchWaitSeconds, setBatchWaitSeconds] = useState<number | null>(null);
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
+  const batchCancelRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!data?.analysis_id) return;
@@ -153,13 +180,15 @@ export function AnalysisResults({
         setEditableTextByBarrier((textPrev) => {
           if (textPrev[barrier.id] !== undefined) return textPrev;
           const existing = proposalsByBarrier[barrier.id];
+          const safeOriginal = isPlaceholderFragment(barrier.original_text)
+            ? ''
+            : (barrier.original_text ?? '');
           const initialText =
             existing?.final_text ??
             existing?.edited_text ??
             existing?.proposed_text ??
             barrier.suggested_rewrite ??
-            barrier.original_text ??
-            '';
+            safeOriginal;
           return { ...textPrev, [barrier.id]: initialText };
         });
       }
@@ -178,7 +207,21 @@ export function AnalysisResults({
 
     const adaptationType =
       selectedTypeByBarrier[barrier.id] ?? inferDefaultAdaptationType(barrier.category, barrier.issue);
-    const fragmentToSend = (customFragmentByBarrier[barrier.id] ?? barrier.original_text ?? '').trim();
+    const isGlobal = isPlaceholderFragment(barrier.original_text);
+    const customFragment = (customFragmentByBarrier[barrier.id] ?? '').trim();
+
+    if (isGlobal && (customFragment.length < 10 || isPlaceholderFragment(customFragment))) {
+      setErrorByBarrier((prev) => ({
+        ...prev,
+        [barrier.id]: getGlobalBarrierHint(barrier.category),
+      }));
+      return;
+    }
+
+    const fragmentToSend =
+      customFragment.length >= 10 && !isPlaceholderFragment(customFragment)
+        ? customFragment
+        : undefined;
 
     setGeneratingByBarrier((prev) => ({ ...prev, [barrier.id]: true }));
     setErrorByBarrier((prev) => ({ ...prev, [barrier.id]: null }));
@@ -189,9 +232,9 @@ export function AnalysisResults({
           analysis_id,
           barrier_id: barrier.id,
           adaptation_type: adaptationType,
-          fragment: fragmentToSend.length >= 10 ? fragmentToSend : undefined,
+          fragment: fragmentToSend,
         },
-        { mock: useMockAi }
+        { mock: false }
       );
 
       setProposalsByBarrier((prev) => ({ ...prev, [barrier.id]: proposal }));
@@ -227,6 +270,197 @@ export function AnalysisResults({
     } finally {
       setGeneratingByBarrier((prev) => ({ ...prev, [barrier.id]: false }));
     }
+  }
+
+  async function waitWithCountdown(seconds: number): Promise<boolean> {
+    for (let remaining = seconds; remaining > 0; remaining -= 1) {
+      if (batchCancelRef.current) {
+        setBatchWaitSeconds(null);
+        return false;
+      }
+      setBatchWaitSeconds(remaining);
+      await sleep(1000);
+    }
+    setBatchWaitSeconds(null);
+    return !batchCancelRef.current;
+  }
+
+  function handleCancelBatch() {
+    batchCancelRef.current = true;
+    setBatchWaitSeconds(null);
+  }
+
+  async function handleGenerateAllProposals() {
+    if (onGenerateAdapted) {
+      onGenerateAdapted();
+      return;
+    }
+    if (!analysis_id || !barriers || barriers.length === 0) return;
+
+    const remainingBarriers = barriers.filter((b) => !proposalsByBarrier[b.id]);
+    const candidates: Barrier[] = [];
+    const skippedGlobal: Barrier[] = [];
+
+    for (const b of remainingBarriers) {
+      const customFragment = (customFragmentByBarrier[b.id] ?? '').trim();
+      const hasValidCustom =
+        customFragment.length >= 10 && !isPlaceholderFragment(customFragment);
+      const hasValidOriginal = !isPlaceholderFragment(b.original_text);
+
+      if (hasValidOriginal || hasValidCustom) {
+        candidates.push(b);
+      } else {
+        skippedGlobal.push(b);
+      }
+    }
+
+    if (candidates.length === 0) {
+      if (skippedGlobal.length > 0) {
+        setBatchNotice(
+          `No hay barreras con fragmento textual pendientes. Las ${skippedGlobal.length} barrera(s) restante(s) son evaluaciones generales (como estructura o formato visual) que no pueden reescribirse automáticamente sin indicar un párrafo puntual; abrí cada una para ver su recomendación o pegar un fragmento.`
+        );
+      } else {
+        setBatchNotice(
+          'Todas las barreras adaptables ya tienen una propuesta generada. Revisalas arriba o abrí la versión adaptada.'
+        );
+      }
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setBatchGenerating(true);
+    setBatchWaitSeconds(null);
+    setBatchNotice(null);
+    setBatchProgress({ done: 0, total: candidates.length });
+
+    let createdCount = 0;
+    let failedCount = 0;
+    let stoppedByDailyLimit = false;
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (batchCancelRef.current) break;
+
+      if (i > 0) {
+        await sleep(BATCH_INTERVAL_MS);
+        if (batchCancelRef.current) break;
+      }
+
+      const barrier = candidates[i];
+      const adaptationType =
+        selectedTypeByBarrier[barrier.id] ?? inferDefaultAdaptationType(barrier.category, barrier.issue);
+      const customFragment = (customFragmentByBarrier[barrier.id] ?? '').trim();
+      const fragmentToSend =
+        customFragment.length >= 10 && !isPlaceholderFragment(customFragment)
+          ? customFragment
+          : undefined;
+
+      setGeneratingByBarrier((prev) => ({ ...prev, [barrier.id]: true }));
+      setErrorByBarrier((prev) => ({ ...prev, [barrier.id]: null }));
+
+      let attempts = 0;
+      let handled = false;
+
+      while (!handled && !batchCancelRef.current) {
+        attempts += 1;
+        try {
+          const proposal = await createAdaptationProposal(
+            {
+              analysis_id,
+              barrier_id: barrier.id,
+              adaptation_type: adaptationType,
+              fragment: fragmentToSend,
+            },
+            { mock: false }
+          );
+          setProposalsByBarrier((prev) => ({ ...prev, [barrier.id]: proposal }));
+          setEditableTextByBarrier((prev) => ({ ...prev, [barrier.id]: proposal.proposed_text }));
+          createdCount += 1;
+          handled = true;
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409 && err.proposal_id) {
+            try {
+              const pendingProp = await getAdaptationProposal(err.proposal_id);
+              setProposalsByBarrier((prev) => ({ ...prev, [barrier.id]: pendingProp }));
+              setEditableTextByBarrier((prev) => ({
+                ...prev,
+                [barrier.id]: pendingProp.proposed_text,
+              }));
+              createdCount += 1;
+            } catch {
+              failedCount += 1;
+              setErrorByBarrier((prev) => ({ ...prev, [barrier.id]: err.message }));
+            }
+            handled = true;
+          } else if (err instanceof ApiError && err.status === 429) {
+            const rawWait = err.retryAfterSeconds ?? 15;
+            if (rawWait > MAX_RETRY_WAIT_SECONDS) {
+              stoppedByDailyLimit = true;
+              failedCount += candidates.length - i;
+              setErrorByBarrier((prev) => ({ ...prev, [barrier.id]: err.message }));
+              handled = true;
+            } else if (attempts <= 2) {
+              const waitSec = Math.min(Math.max(Math.ceil(rawWait) + 1, 3), MAX_RETRY_WAIT_SECONDS);
+              const keepGoing = await waitWithCountdown(waitSec);
+              if (!keepGoing) {
+                handled = true;
+              }
+            } else {
+              failedCount += 1;
+              setErrorByBarrier((prev) => ({ ...prev, [barrier.id]: err.message }));
+              handled = true;
+            }
+          } else {
+            failedCount += 1;
+            setErrorByBarrier((prev) => ({
+              ...prev,
+              [barrier.id]:
+                err instanceof ApiError
+                  ? err.message
+                  : 'Ocurrió un error al generar la sugerencia con IA.',
+            }));
+            handled = true;
+          }
+        }
+      }
+
+      setGeneratingByBarrier((prev) => ({ ...prev, [barrier.id]: false }));
+      setBatchProgress({ done: i + 1, total: candidates.length });
+
+      if (stoppedByDailyLimit || batchCancelRef.current) {
+        break;
+      }
+    }
+
+    setBatchGenerating(false);
+    setBatchWaitSeconds(null);
+    setBatchProgress(null);
+
+    const parts: string[] = [];
+    if (batchCancelRef.current) {
+      parts.push(
+        `Generación detenida: se completaron ${createdCount} de ${candidates.length} propuestas.`
+      );
+    } else if (stoppedByDailyLimit) {
+      parts.push(
+        `Se alcanzó el límite diario de solicitudes de IA luego de generar ${createdCount} propuesta(s).`
+      );
+    } else if (failedCount === 0) {
+      parts.push(
+        `Se generaron ${createdCount} propuesta(s) con IA. Abrí cada barrera para revisarlas y guardar los cambios.`
+      );
+    } else {
+      parts.push(
+        `Se generaron ${createdCount} propuesta(s) y ${failedCount} no pudieron completarse.`
+      );
+    }
+
+    if (skippedGlobal.length > 0) {
+      parts.push(
+        `Se omitieron ${skippedGlobal.length} barrera(s) globales (de estructura o formato visual) porque no señalan un párrafo puntual; podés ver su recomendación o pegar un fragmento dentro de cada una.`
+      );
+    }
+
+    setBatchNotice(parts.join(' '));
   }
 
   function handleApplyProposalToEditor(barrierId: string, text: string) {
@@ -427,14 +661,6 @@ export function AnalysisResults({
             <h3 className="via-findings-title">Detalle de hallazgos</h3>
           </div>
           <div className="via-findings-header-right">
-            <label className="via-mock-toggle">
-              <input
-                type="checkbox"
-                checked={useMockAi}
-                onChange={(e) => setUseMockAi(e.target.checked)}
-              />
-              <span>Simular IA (mock)</span>
-            </label>
             <span className="via-selected-counter">
               {resolvedCount} {resolvedCount === 1 ? 'hallazgo resuelto' : 'hallazgos resueltos'}
             </span>
@@ -487,14 +713,15 @@ export function AnalysisResults({
                       {dimBarriers.map((barrier: Barrier) => {
                         const isDetailOpen = Boolean(openBarriers[barrier.id]);
                         const proposal = proposalsByBarrier[barrier.id];
+                        const isGlobalBarrier = isPlaceholderFragment(barrier.original_text);
+                        const safeOriginalText = isGlobalBarrier ? '' : (barrier.original_text ?? '');
                         const editableText =
                           editableTextByBarrier[barrier.id] ??
                           proposal?.final_text ??
                           proposal?.edited_text ??
                           proposal?.proposed_text ??
                           barrier.suggested_rewrite ??
-                          barrier.original_text ??
-                          '';
+                          safeOriginalText;
                         const selectedType =
                           selectedTypeByBarrier[barrier.id] ??
                           inferDefaultAdaptationType(barrier.category, barrier.issue);
@@ -604,17 +831,17 @@ export function AnalysisResults({
                                     <div className="via-assisted-editor-column">
                                       <div className="via-original-box">
                                         <span className="via-box-label">Enunciado original</span>
-                                        {barrier.original_text ? (
+                                        {!isGlobalBarrier ? (
                                           <p className="via-original-text">{barrier.original_text}</p>
                                         ) : (
                                           <div className="via-custom-fragment-wrap">
                                             <p className="via-original-muted">
-                                              Esta barrera no cita un fragmento textual. Podés indicar un fragmento (mín. 10 caracteres):
+                                              {getGlobalBarrierHint(barrier.category)}
                                             </p>
                                             <textarea
                                               rows={3}
                                               className="via-textarea"
-                                              placeholder="Escribí o pegá el fragmento a adaptar..."
+                                              placeholder="Pegá acá un fragmento específico del material para adaptarlo con IA..."
                                               value={customFragmentByBarrier[barrier.id] ?? ''}
                                               onChange={(e) =>
                                                 setCustomFragmentByBarrier((prev) => ({
@@ -767,6 +994,12 @@ export function AnalysisResults({
         </div>
       </section>
 
+      {batchNotice && (
+        <div className="via-notice-banner" role="status">
+          {batchNotice}
+        </div>
+      )}
+
       <section className="via-ai-cta-banner">
         <div className="via-ai-cta-left">
           <div className="via-ai-cta-icon">
@@ -775,7 +1008,7 @@ export function AnalysisResults({
           <div>
             <h4 className="via-ai-cta-title">Generar versión adaptada con IA</h4>
             <p className="via-ai-cta-desc">
-              Generá toda una versión completa con IA, así podés solo revisar para adaptar pequeños detalles.
+              Generá propuestas con IA para todas las barreras detectadas y revisá cada cambio antes de guardarlo.
             </p>
           </div>
         </div>
@@ -784,14 +1017,31 @@ export function AnalysisResults({
           <button
             type="button"
             className="via-btn-cta-light"
-            onClick={onGenerateAdapted}
+            disabled={batchGenerating || !analysis_id}
+            onClick={() => void handleGenerateAllProposals()}
           >
             <Sparkles size={16} />
-            <span>Generar propuestas</span>
+            <span>
+              {batchGenerating && batchWaitSeconds !== null && batchProgress
+                ? `Pausa por límite (${batchWaitSeconds}s) · ${batchProgress.done}/${batchProgress.total}`
+                : batchGenerating && batchProgress
+                  ? `Generando (${batchProgress.done}/${batchProgress.total})...`
+                  : 'Generar propuestas'}
+            </span>
           </button>
+          {batchGenerating && (
+            <button
+              type="button"
+              className="via-btn-cta-outline"
+              onClick={handleCancelBatch}
+            >
+              <span>Cancelar</span>
+            </button>
+          )}
           <button
             type="button"
             className="via-btn-cta-outline"
+            disabled={batchGenerating}
             onClick={() => onViewAdapted?.(proposalsByBarrier)}
           >
             <span>Ver versión adaptada</span>
