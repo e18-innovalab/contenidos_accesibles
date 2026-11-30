@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import loginBanner from '../../assets/login-banner.png';
 import baLogo from '../../assets/BA.png';
 import { useSignIn } from '@clerk/clerk-react';
@@ -8,22 +8,64 @@ interface LoginViewProps {
   onBackToLanding?: () => void;
 }
 
+type OAuthProviderStrategy = 'oauth_google' | 'oauth_microsoft';
+
+function GoogleIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3a7.17 7.17 0 0 1-10.67-3.76H1.39v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.58H1.39a12 12 0 0 0 0 10.84l4-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.58l4 3.09A7.17 7.17 0 0 1 12 4.77Z"
+      />
+    </svg>
+  );
+}
+
+function MicrosoftIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 21 21"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+      <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+      <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+      <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+    </svg>
+  );
+}
+
 export const LoginView: React.FC<LoginViewProps> = ({ onBackToLanding }) => {
-  const [email, setEmail] = useState('');
   const { signIn, isLoaded } = useSignIn();
 
-  const handleGoogleLogin = () => {
+  const handleOAuthLogin = (strategy: OAuthProviderStrategy) => {
     if (!isLoaded) return;
     signIn.authenticateWithRedirect({
-      strategy: 'oauth_google',
+      strategy,
       redirectUrl: '/sso-callback',
       redirectUrlComplete: '/',
     });
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    handleGoogleLogin();
   };
 
   return (
@@ -70,6 +112,90 @@ export const LoginView: React.FC<LoginViewProps> = ({ onBackToLanding }) => {
           padding: 28px 22px;
           box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
           box-sizing: border-box;
+        }
+
+        .login-oauth-actions {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .login-oauth-button {
+          width: 100%;
+          padding: 11px 16px;
+          font-family: inherit;
+          font-size: 0.92rem;
+          font-weight: 600;
+          border-radius: 6px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 10px;
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+          transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+        }
+
+        .login-oauth-button:focus-visible {
+          outline: 2px solid #087c89;
+          outline-offset: 2px;
+        }
+
+        .login-oauth-button:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
+        }
+
+        .login-oauth-google {
+          background-color: #ffde59;
+          color: #1f2937;
+          border: 1px solid #f0cd3e;
+        }
+
+        .login-oauth-google:hover:not(:disabled) {
+          background-color: #f5d038;
+        }
+
+        .login-oauth-microsoft {
+          background-color: #ffffff;
+          color: #1f2937;
+          border: 1px solid #cbd5e1;
+        }
+
+        .login-oauth-microsoft:hover:not(:disabled) {
+          background-color: #f1f5f9;
+          border-color: #94a3b8;
+        }
+
+        .login-header-logo {
+          height: 40px;
+          width: auto;
+          object-fit: contain;
+        }
+
+        @media (max-width: 480px) {
+          .login-panel {
+            padding: 18px 16px 24px;
+          }
+
+          .login-header {
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 18px;
+          }
+
+          .login-header-logo {
+            height: 32px;
+          }
+
+          .login-card {
+            padding: 24px 18px;
+          }
+
+          .login-oauth-button {
+            padding: 10px 12px;
+            font-size: 0.88rem;
+          }
         }
 
         @media (min-width: 992px) {
@@ -122,16 +248,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onBackToLanding }) => {
             <img
               src={baLogo}
               alt="Buenos Aires Ciudad"
-              style={{ height: '40px', width: 'auto', objectFit: 'contain' }}
+              className="login-header-logo"
             />
           </div>
 
           <div className="login-card">
-            {/* Icono de Accesibilidad */}
-            <div style={{ textAlign: 'center', marginBottom: '16px', color: '#6f42c1' }}>
-              <i className="fas fa-hands-helping" style={{ fontSize: '2.2rem' }} />
-            </div>
-
             {/* Títulos */}
             <h1
               style={{
@@ -155,119 +276,39 @@ export const LoginView: React.FC<LoginViewProps> = ({ onBackToLanding }) => {
               Visualización, Inclusión y Accesibilidad
             </p>
 
-            {/* Formulario */}
-            <form onSubmit={handleSubmit}>
-              <div style={{ marginBottom: '16px', textAlign: 'left' }}>
-                <label
-                  htmlFor="email"
-                  style={{
-                    display: 'block',
-                    fontSize: '0.85rem',
-                    fontWeight: 600,
-                    color: '#374151',
-                    marginBottom: '6px',
-                  }}
-                >
-                  Iniciá sesión con
-                </label>
-                <input
-                  type="email"
-                  id="email"
-                  placeholder="Introduce tu email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    fontSize: '0.9rem',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    outline: 'none',
-                    backgroundColor: '#fff',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
+            <p
+              style={{
+                fontSize: '0.85rem',
+                fontWeight: 600,
+                color: '#374151',
+                textAlign: 'center',
+                margin: '0 0 14px 0',
+              }}
+            >
+              Iniciá sesión con tu cuenta
+            </p>
+
+            {/* Botones OAuth (Conectados a Clerk: Google y Microsoft) */}
+            <div className="login-oauth-actions">
+              <button
+                type="button"
+                disabled={!isLoaded}
+                onClick={() => handleOAuthLogin('oauth_google')}
+                className="login-oauth-button login-oauth-google"
+              >
+                <GoogleIcon />
+                Continuar con Google
+              </button>
 
               <button
-                type="submit"
-                disabled={!email}
-                style={{
-                  width: '100%',
-                  padding: '10px',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  backgroundColor: email ? '#142850' : '#e2e6ea',
-                  color: email ? '#ffffff' : '#6c757d',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: email ? 'pointer' : 'default',
-                  transition: 'background 0.2s',
-                }}
+                type="button"
+                disabled={!isLoaded}
+                onClick={() => handleOAuthLogin('oauth_microsoft')}
+                className="login-oauth-button login-oauth-microsoft"
               >
-                Continuar
+                <MicrosoftIcon />
+                Continuar con Microsoft
               </button>
-            </form>
-
-            {/* Divisor con texto */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                textAlign: 'center',
-                margin: '20px 0',
-                color: '#9ca3af',
-                fontSize: '0.75rem',
-              }}
-            >
-              <div style={{ flex: 1, borderBottom: '1px solid #d1d5db' }} />
-              <span style={{ padding: '0 10px', textTransform: 'lowercase' }}>
-                o continuar con email
-              </span>
-              <div style={{ flex: 1, borderBottom: '1px solid #d1d5db' }} />
-            </div>
-
-            {/* Botón Google (Conectado a Clerk) */}
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              style={{
-                width: '100%',
-                padding: '10px',
-                fontSize: '0.9rem',
-                fontWeight: 600,
-                backgroundColor: '#ffde59',
-                color: '#1f2937',
-                border: 'none',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-              }}
-            >
-              <i
-                className="fab fa-google"
-                style={{ marginRight: '8px', color: '#dc2626' }}
-              />
-              Continúa con Google
-            </button>
-
-            {/* Registro */}
-            <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '0.85rem' }}>
-              <span style={{ color: '#6b7280' }}>¿Todavía no tenés cuenta?</span>
-              <a
-                href="#registro"
-                style={{
-                  color: '#7c3aed',
-                  fontWeight: 'bold',
-                  marginLeft: '4px',
-                  textDecoration: 'none',
-                }}
-              >
-                Registrate
-              </a>
             </div>
           </div>
 
