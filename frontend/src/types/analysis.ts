@@ -471,3 +471,66 @@ export interface UserMetricsResponse {
   transformations: Record<string, Record<string, number>>;
   recent: UserRecentEvent[];
 }
+
+// ============================================================================
+// Salud del servicio, Privacidad (/api/v1/privacy/policy) y Retención (/api/v1/settings)
+// ============================================================================
+
+export interface HealthCheckResponse {
+  status: string;
+  environment: string;
+  version: string;
+  project: string;
+}
+
+export interface ExternalAIProcessingPolicy {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  max_words_per_analysis: number;
+  data_sent_description: string;
+  pii_protection: string;
+}
+
+export interface StoragePolicy {
+  local_disk_storage: string;
+  storage_backend: string;
+  storage_provider_name: string;
+  retention_period_hours: number;
+  auto_deletion_enabled: boolean;
+  object_folders: Record<string, string>;
+}
+
+export interface UsageStatisticsPolicy {
+  enabled: boolean;
+  retention: string;
+  deleted_with_materials: boolean;
+  recorded_data: string[];
+  never_recorded: string[];
+  visible_to: string;
+}
+
+export interface PrivacyPolicyResponse {
+  external_ai_processing: ExternalAIProcessingPolicy;
+  storage_policy: StoragePolicy;
+  usage_statistics: UsageStatisticsPolicy;
+  user_rights: string;
+}
+
+export interface CleanupRun {
+  ran_at: string;
+  expired: number;
+  abandoned: number;
+  errors: number;
+}
+
+export interface RetentionInfo {
+  hours: number;
+  default_hours: number;
+  max_hours: number;
+  source: 'panel' | 'env';
+  updated_at?: string | null;
+  updated_by?: string | null;
+  cleanup_interval_minutes: number;
+  last_cleanup?: CleanupRun | null;
+}

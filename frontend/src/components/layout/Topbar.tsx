@@ -61,13 +61,15 @@ export function Topbar({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Toma los datos reales de Clerk (o usa los recibidos por props como respaldo)
+  const clerkRole = (clerkUser?.publicMetadata as { role?: string } | undefined)?.role;
   const displayName =
     clerkUser?.fullName ||
     clerkUser?.firstName ||
     clerkUser?.primaryEmailAddress?.emailAddress ||
     user?.name ||
     'Docente';
-  const displayRole = user?.role || 'Docente';
+  const displayRole =
+    user?.role || (clerkRole === 'admin' ? 'Administrador' : 'Docente');
   const displayAvatar = clerkUser?.imageUrl || user?.avatarUrl;
 
   // Cerrar el desplegable al hacer clic afuera

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 
 from app.core.owner import current_owner
 from app.core.rate_limit import limit_ai_usage
@@ -31,10 +31,10 @@ router = APIRouter()
     status_code=status.HTTP_201_CREATED,
     summary="Proponer una adaptación con IA para una barrera del diagnóstico",
     response_description="Original + propuesta + explicación del cambio, en estado 'pendiente'",
-    dependencies=[Depends(limit_ai_usage)],
 )
 async def create_adaptation(
     payload: AdaptationRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
     mock: bool = Query(
         default=False,
@@ -79,9 +79,19 @@ async def create_adaptation(
       reenviá el pedido con los `id` descartados en `dismissed`.
     """
     try:
-        proposal = await adaptation_service.create_proposal(payload, owner=owner, mock=mock, dismissed_findings=dismissed)
+        # El rate limit se valida adentro de create_proposal, una vez verificados la barrera,
+        # el fragmento y que no exista ya una propuesta pendiente (422/409/404 no consumen cuota).
+        proposal = await adaptation_service.create_proposal(
+            payload,
+            owner=owner,
+            mock=mock,
+            dismissed_findings=dismissed,
+            limit=lambda: limit_ai_usage(request),
+        )
         background_tasks.add_task(adaptation_repository.delete_expired)
         return proposal
+    except HTTPException:
+        raise
     except SensitiveDataError as e:
         raise HTTPException(status_code=422, detail=e.to_detail())
     except AdaptationNotFoundError as e:

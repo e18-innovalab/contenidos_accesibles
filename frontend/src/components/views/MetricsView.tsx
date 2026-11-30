@@ -17,6 +17,7 @@ import type {
   UserMetricsResponse,
   UserRecentEvent,
 } from '../../types/analysis';
+import { loadUserPreferences } from '../../utils/userPreferences';
 
 const RANGE_OPTIONS: { value: MetricsRange; label: string }[] = [
   { value: '24h', label: 'Últimas 24 h' },
@@ -77,7 +78,9 @@ function describeEvent(ev: UserRecentEvent): string {
 }
 
 export function MetricsView() {
-  const [range, setRange] = useState<MetricsRange>('7d');
+  const [range, setRange] = useState<MetricsRange>(
+    () => loadUserPreferences().defaultMetricsRange,
+  );
   const [data, setData] = useState<UserMetricsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);

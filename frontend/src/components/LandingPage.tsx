@@ -17,7 +17,6 @@ import viaLogo from '../assets/BA.png';
 
 interface LandingPageProps {
   onLogin: () => void;
-  onRegister: () => void;
 }
 
 const BENEFITS = [
@@ -98,7 +97,7 @@ const EXAMPLES = [
   },
 ];
 
-export function LandingPage({ onLogin, onRegister }: LandingPageProps) {
+export function LandingPage({ onLogin }: LandingPageProps) {
   function scrollTo(id: string) {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   }
@@ -121,9 +120,6 @@ export function LandingPage({ onLogin, onRegister }: LandingPageProps) {
         <div className="via-landing-auth">
           <button type="button" className="via-landing-login" onClick={onLogin}>
             Iniciar sesión
-          </button>
-          <button type="button" className="via-landing-register" onClick={onRegister}>
-            Registrarse
           </button>
         </div>
       </header>
