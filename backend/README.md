@@ -368,8 +368,8 @@ Como la API es pública, los endpoints que consumen IA real (`POST /analysis/sam
 | `AI_RATE_LIMIT_PER_IP_DAY` | `50` | Por IP, últimas 24 h |
 | `AI_RATE_LIMIT_PER_USER_MINUTE` | `5` | Por usuario autenticado (token de docente o web de pruebas), último minuto |
 | `AI_RATE_LIMIT_PER_USER_DAY` | `50` | Por usuario autenticado, últimas 24 h |
-| `AI_RATE_LIMIT_GLOBAL_MINUTE` | `20` | Todas las IP, último minuto |
-| `AI_RATE_LIMIT_GLOBAL_DAY` | `500` | Todas las IP, últimas 24 h |
+| `AI_RATE_LIMIT_GLOBAL_MINUTE` | `80` | Todas las IP, último minuto |
+| `AI_RATE_LIMIT_GLOBAL_DAY` | `1000` | Todas las IP, últimas 24 h |
 
 `0` desactiva ese límite. El global protege la cuota aunque se falsee la IP (detrás del proxy, la IP sale de `X-Forwarded-For`). Los contadores se reinician con cada deploy.
 
