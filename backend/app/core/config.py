@@ -212,8 +212,8 @@ class Settings(BaseSettings):
     # Por usuario autenticado (docente con token o persona logueada en la web de pruebas, Issue #61)
     AI_RATE_LIMIT_PER_USER_MINUTE: int = Field(default=15, ge=0)
     AI_RATE_LIMIT_PER_USER_DAY: int = Field(default=100, ge=0)
-    AI_RATE_LIMIT_GLOBAL_MINUTE: int = Field(default=40, ge=0)
-    AI_RATE_LIMIT_GLOBAL_DAY: int = Field(default=500, ge=0)
+    AI_RATE_LIMIT_GLOBAL_MINUTE: int = Field(default=80, ge=0)
+    AI_RATE_LIMIT_GLOBAL_DAY: int = Field(default=1000, ge=0)
     # Transformar material (Issue #116): además de los límites de IA, un tope diario por usuario
     # (o por IP sin login) y por formato. El audio es más caro que el texto (TTS, Issue #121).
     TRANSFORMATION_RATE_LIMIT_PER_DAY: int = Field(default=20, ge=0)
