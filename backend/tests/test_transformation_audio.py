@@ -257,7 +257,7 @@ def test_script_first_then_audio_and_chapters_after_accepting(client):
     assert mp3[:2] == b"\xff\xf3" or mp3[:3] == b"ID3"
 
     (chapters,) = done["extra_files"]
-    assert chapters["content_type"] == "application/zip" and chapters["filename"].startswith("audio_capitulos_")
+    assert chapters["content_type"] == "application/zip" and chapters["filename"] == "Audio capitulos.zip"
     with zipfile.ZipFile(io.BytesIO(_download(client, chapters["file_id"]))) as zf:
         names = zf.namelist()
     assert names == [f"{i:02d}_Parte_{i}.mp3" for i in range(1, len(ready["result"]["sections"]) + 1)]

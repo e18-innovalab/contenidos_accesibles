@@ -98,7 +98,7 @@ class TestExportContentMD:
     def test_disposition_filename_ends_with_md(self, client):
         analysis = _analyze(client)
         res = _export_content(client, analysis["analysis_id"], "md")
-        assert res.headers["content-disposition"].endswith('.md"')
+        assert '.md"' in res.headers["content-disposition"]
 
     def test_body_contains_analysis_id(self, client):
         analysis = _analyze(client)
@@ -148,7 +148,7 @@ class TestExportContentTXT:
     def test_disposition_filename_ends_with_txt(self, client):
         analysis = _analyze(client)
         res = _export_content(client, analysis["analysis_id"], "txt")
-        assert res.headers["content-disposition"].endswith('.txt"')
+        assert '.txt"' in res.headers["content-disposition"]
 
     def test_body_contains_header(self, client):
         analysis = _analyze(client)
@@ -176,7 +176,7 @@ class TestExportContentDOCX:
     def test_disposition_filename_ends_with_docx(self, client):
         analysis = _analyze(client)
         res = _export_content(client, analysis["analysis_id"], "docx")
-        assert res.headers["content-disposition"].endswith('.docx"')
+        assert '.docx"' in res.headers["content-disposition"]
 
     def test_docx_is_valid_document(self, client):
         """El binario devuelto debe ser parseable como .docx válido."""
@@ -223,7 +223,7 @@ class TestExportContentPDF:
     def test_disposition_filename_ends_with_pdf(self, client):
         analysis = _analyze(client)
         res = _export_content(client, analysis["analysis_id"], "pdf")
-        assert res.headers["content-disposition"].endswith('.pdf"')
+        assert '.pdf"' in res.headers["content-disposition"]
 
     def test_body_is_valid_pdf_magic_bytes(self, client):
         analysis = _analyze(client)
@@ -293,7 +293,7 @@ class TestExportReportMD:
     def test_disposition_filename_ends_with_md(self, client):
         analysis = _analyze(client)
         res = _export_report(client, analysis["analysis_id"], "md")
-        assert res.headers["content-disposition"].endswith('.md"')
+        assert '.md"' in res.headers["content-disposition"]
 
     def test_report_contains_score_table(self, client):
         analysis = _analyze(client)
@@ -369,7 +369,7 @@ class TestExportReportPDF:
     def test_disposition_filename_ends_with_pdf(self, client):
         analysis = _analyze(client)
         res = _export_report(client, analysis["analysis_id"], "pdf")
-        assert res.headers["content-disposition"].endswith('.pdf"')
+        assert '.pdf"' in res.headers["content-disposition"]
 
     def test_body_is_valid_pdf_magic_bytes(self, client):
         analysis = _analyze(client)

@@ -259,7 +259,7 @@ def test_export_only_after_accepting(client):
     res = client.get(f"/api/v1/transformations/{tid}/export?format=md")
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/markdown")
-    assert f"mapa_mental_{tid[:8]}.md" in res.headers["content-disposition"]
+    assert 'filename="Mapa mental.md"' in res.headers["content-disposition"]
     assert res.text.startswith("- Ciclo del agua\n")
 
     res = client.get(f"/api/v1/transformations/{tid}/export?format=txt")

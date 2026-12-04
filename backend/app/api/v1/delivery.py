@@ -29,7 +29,7 @@ def deliver(request: Request, data: bytes, content_type: str, filename: str, del
         return StreamingResponse(
             io.BytesIO(data),
             media_type=content_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": storage_service.content_disposition(filename)},
         )
 
     storage = storage_service.get_storage()

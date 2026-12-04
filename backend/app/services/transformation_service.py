@@ -49,6 +49,7 @@ from app.schemas.transformation import (
     TransformationSource,
 )
 from app.services import adaptation_service, retention_service, storage_service
+from app.services.export_service import build_filename
 from app.services.document_service import document_service
 from app.services.key_rotation_service import AllKeysExhaustedError
 from app.services.llm.base import LLMInvalidResponseError, LLMUnavailableError
@@ -327,14 +328,38 @@ def _error_for(exc: Exception) -> TransformationError:
     return TransformationError(code="internal_error", message="Error inesperado al generar la transformación.")
 
 
-async def _store_file(generated: GeneratedFile | None, spec: FormatSpec, transformation_id: str, owner: str):
+# Nombre legible de cada formato para el archivo que descarga el docente
+_LABELS = {
+    "audio": "audio",
+    "material_sin_imagenes": "sin imágenes",
+    "infografia": "infografía",
+    "mapa_mental": "mapa mental",
+}
+
+
+def _download_name(spec: FormatSpec, source_name: str | None, extension: str, suffix: str = "") -> str:
+    """'Guía de fracciones (mapa mental).md', o 'Mapa mental.md' si el material fue texto pegado."""
+    label = _LABELS.get(spec.filename, spec.filename.replace("_", " ")) + suffix.replace("_", " ")
+    return build_filename(label[:1].upper() + label[1:], label, source_name, extension.lstrip("."))
+
+
+def _source_name(t: TransformationResponse, owner: str) -> str | None:
+    """Nombre del archivo original del material (None si fue texto pegado o ya venció)."""
+    if t.source.type == "analysis":
+        record = analysis_repository.get(t.source.id)
+    else:
+        record = files.get_for_user(t.source.id, owner)
+    return record.get("filename") if record else None
+
+
+async def _store_file(generated: GeneratedFile | None, spec: FormatSpec, source_name: str | None, owner: str):
     """Sube el archivo generado al almacenamiento. Devuelve (info, clave) o (None, None)."""
     if generated is None:
         return None, None
     key = new_object_key(owner, "transformations", generated.extension)
     await asyncio.to_thread(storage_service.get_storage().put, key, generated.data, generated.content_type)
     info = GeneratedFileInfo(
-        filename=f"{spec.filename}_{transformation_id[:8]}{generated.extension}",
+        filename=_download_name(spec, source_name, generated.extension),
         content_type=generated.content_type,
         size_bytes=len(generated.data),
     )
@@ -359,7 +384,8 @@ async def _run(t: TransformationResponse, material: SourceMaterial, spec: Format
         metadata = generation.metadata
         render = spec.mock_render if mock else spec.render
         generated = await asyncio.to_thread(render, generation.result) if render else None
-        file_info, key = await _store_file(generated, spec, t.transformation_id, owner)
+        source_name = await asyncio.to_thread(_source_name, t, owner)
+        file_info, key = await _store_file(generated, spec, source_name, owner)
 
         ready = t.model_copy(update={
             "status": "ready",
@@ -496,7 +522,8 @@ async def _render_deferred(t: TransformationResponse, *, owner: str, mock: bool)
 
     try:
         rendered = await spec.render_after_decision(spec.schema.model_validate(t.final_result), mock, on_progress)
-        main_info, main_key = await _store_file(rendered.main, spec, t.transformation_id, owner)
+        source_name = await asyncio.to_thread(_source_name, t, owner)
+        main_info, main_key = await _store_file(rendered.main, spec, source_name, owner)
         keys.append(main_key)
         stored = [(main_info, main_key)]
         for suffix, extra in rendered.extras:
@@ -504,7 +531,7 @@ async def _render_deferred(t: TransformationResponse, *, owner: str, mock: bool)
             await asyncio.to_thread(storage.put, key, extra.data, extra.content_type)
             keys.append(key)
             stored.append((GeneratedFileInfo(
-                filename=f"{spec.filename}{suffix}_{t.transformation_id[:8]}{extra.extension}",
+                filename=_download_name(spec, source_name, extra.extension, suffix),
                 content_type=extra.content_type, size_bytes=len(extra.data),
             ), key))
         infos = [await asyncio.to_thread(register, info, key) for info, key in stored]
@@ -639,7 +666,7 @@ def export(transformation_id: str, extension: str, *, owner: str) -> tuple[bytes
         available = ", ".join(spec.exports) or "ninguno (el archivo generado se descarga desde /files)"
         raise ExportFormatError(f"Formato de exportación no disponible para '{t.format}'. Opciones: {available}.")
     data, content_type = exporter(spec.schema.model_validate(t.final_result))
-    return data, content_type, f"{spec.filename}_{t.transformation_id[:8]}.{extension}", t.expires_at
+    return data, content_type, _download_name(spec, _source_name(t, owner), extension), t.expires_at
 
 
 def cleanup_expired(now: str) -> dict:

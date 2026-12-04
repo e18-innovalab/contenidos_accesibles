@@ -45,6 +45,12 @@ def _analysis_expiry(analysis_id: str) -> str | None:
     return record["expires_at"] if record else None
 
 
+def _original_filename(analysis_id: str) -> str | None:
+    """Nombre del archivo que subió el docente (None si el material fue texto pegado)."""
+    record = analysis_repository.get(analysis_id)
+    return record.get("filename") if record else None
+
+
 @router.get(
     "/content",
     summary="Exportar material adaptado (Issue #40)",
@@ -82,7 +88,7 @@ def export_content(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    filename = export_service.build_filename("material_adaptado", analysis_id, format)
+    filename = export_service.build_filename("Material adaptado", "adaptado", _original_filename(analysis_id), format)
     return deliver(request, data, content_type, filename, delivery, owner, "content", _analysis_expiry(analysis_id))
 
 
@@ -129,5 +135,5 @@ def export_report(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    filename = export_service.build_filename("informe_accesibilidad", analysis_id, format)
+    filename = export_service.build_filename("Informe de accesibilidad", "informe", _original_filename(analysis_id), format)
     return deliver(request, data, content_type, filename, delivery, owner, "report", _analysis_expiry(analysis_id))
