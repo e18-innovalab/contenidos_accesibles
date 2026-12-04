@@ -777,11 +777,17 @@ def export_report(report: FinalReportResponse, export_format: str) -> tuple[byte
 # Helper de nombre de archivo para Content-Disposition
 # ---------------------------------------------------------------------------
 
-def build_filename(base: str, analysis_id: str, export_format: str) -> str:
+def build_filename(default_name: str, suffix: str, original_filename: str | None, export_format: str) -> str:
     """
-    Construye el nombre de archivo para el header Content-Disposition.
-    Ejemplo: 'material_adaptado_a1b2c3.docx'
+    Construye un nombre de descarga legible para el docente, sin ids internos.
+    Con archivo original: 'Guía de fracciones (adaptado).docx'.
+    Sin archivo (texto pegado): 'Material adaptado.docx'.
     """
-    short_id = analysis_id[:8] if len(analysis_id) >= 8 else analysis_id
-    safe_base = _safe_filename(base)
-    return f"{safe_base}_{short_id}.{export_format.lower()}"
+    import os
+    import re
+    stem = os.path.splitext(original_filename or "")[0]
+    # Caracteres que Windows/macOS no aceptan en nombres de archivo
+    stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", stem)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")[:80]
+    name = f"{stem} ({suffix})" if stem else default_name
+    return f"{name}.{export_format.lower()}"
