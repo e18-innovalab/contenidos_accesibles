@@ -42,6 +42,8 @@ import type {
   TransformationResponse,
 } from '../../types/analysis';
 import { ACCEPT_ATTRIBUTE, validateFile } from '../../utils/fileValidation';
+import { extractMindMapRoot } from '../../utils/mindMapMermaid';
+import { MindMapViewer } from '../MindMapViewer';
 
 export interface TransformMaterialSource {
   fileId?: string | null;
@@ -795,6 +797,15 @@ export function TransformMaterialView({
     const anyUrl = findMediaUrl(job, 'any');
     const payload = job.final_result ?? job.edited_result ?? job.result;
     const parsed = parseTransformationPayload(job.format, payload, job.views);
+    const mindMapRoot =
+      job.format === 'mind_map'
+        ? extractMindMapRoot(
+            payload && typeof payload === 'object'
+              ? (payload as Record<string, unknown>)
+              : null,
+            job.views?.markdown ?? null,
+          )
+        : null;
     const displayTitle =
       parsed.title ||
       source?.filename?.replace(/\.[^/.]+$/, '') ||
@@ -1108,28 +1119,37 @@ export function TransformMaterialView({
                     </div>
                   )}
 
-                  {parsed.items.length > 0 && (
-                    <div className="via-showcase-items">
-                      {parsed.items.map((entry, idx) => (
-                        <div
-                          key={`${idx}-${entry.text.slice(0, 16)}`}
-                          className="via-showcase-item"
-                        >
-                          <span className="via-showcase-item-num">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <p>
-                            {entry.text}
-                            {entry.highlight && (
-                              <span className="via-showcase-highlight">
-                                {entry.highlight}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
+                  {job.format === 'mind_map' && mindMapRoot && (
+                    <MindMapViewer
+                      root={mindMapRoot}
+                      title={displayTitle}
+                      fallbackItems={parsed.items}
+                    />
                   )}
+
+                  {!(job.format === 'mind_map' && mindMapRoot) &&
+                    parsed.items.length > 0 && (
+                      <div className="via-showcase-items">
+                        {parsed.items.map((entry, idx) => (
+                          <div
+                            key={`${idx}-${entry.text.slice(0, 16)}`}
+                            className="via-showcase-item"
+                          >
+                            <span className="via-showcase-item-num">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <p>
+                              {entry.text}
+                              {entry.highlight && (
+                                <span className="via-showcase-highlight">
+                                  {entry.highlight}
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                   {parsed.closing && (
                     <p className="via-showcase-closing">{parsed.closing}</p>
@@ -1138,6 +1158,7 @@ export function TransformMaterialView({
                   {job.format !== 'audio' &&
                     !anyUrl &&
                     !svgPreviewUrl &&
+                    !mindMapRoot &&
                     parsed.items.length === 0 &&
                     !parsed.summary && (
                       <p className="via-empty-result-note">

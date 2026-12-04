@@ -7918,3 +7918,217 @@ html.via-reduce-motion *::after {
     height: 42px;
   }
 }
+
+/* ============================================================================
+   Visor visual de Mapa Mental (Mermaid + descarga PNG/SVG) — Issue #216
+   ============================================================================ */
+
+.via-mindmap-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  width: 100%;
+  text-align: left;
+}
+
+.via-mindmap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--via-border-light);
+}
+
+.via-mindmap-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  background: var(--via-bg-canvas);
+  border: 1px solid var(--via-border-light);
+  border-radius: var(--via-radius-sm);
+  padding: 0.2rem;
+  gap: 0.2rem;
+}
+
+.via-mindmap-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: none;
+  background: transparent;
+  color: var(--via-text-secondary);
+  font-family: var(--via-font-body);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.4rem 0.75rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.via-mindmap-tab:hover {
+  background: var(--via-bg-surface);
+  color: var(--via-navy-900);
+}
+
+.via-mindmap-tab.active {
+  background: var(--via-teal-900);
+  color: #ffffff;
+}
+
+.via-mindmap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.via-mindmap-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  background: var(--via-bg-canvas);
+  border: 1px solid var(--via-border-light);
+  border-radius: var(--via-radius-sm);
+  padding: 0.18rem 0.3rem;
+}
+
+.via-mindmap-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--via-navy-900);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.via-mindmap-icon-btn:hover {
+  background: var(--via-bg-surface);
+  color: var(--via-blue-primary);
+}
+
+.via-mindmap-zoom-label {
+  min-width: 42px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--via-text-secondary);
+  user-select: none;
+}
+
+.via-mindmap-canvas-scroll {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  max-height: 540px;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid var(--via-border-light);
+  border-radius: var(--via-radius-md);
+  padding: 1.25rem;
+  box-shadow: inset 0 1px 3px rgba(16, 30, 55, 0.04);
+}
+
+.via-mindmap-svg-wrap {
+  display: inline-block;
+  min-width: 100%;
+  transition: transform 0.12s ease-out;
+}
+
+.via-mindmap-svg-wrap svg {
+  display: block;
+  margin: 0 auto;
+  max-width: none;
+  height: auto;
+}
+
+.via-mindmap-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--via-text-secondary);
+}
+
+.via-mindmap-error {
+  padding: 0.75rem 1rem;
+  border-radius: var(--via-radius-sm);
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.via-mindmap-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(16, 30, 55, 0.65);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.via-mindmap-viewer.is-fullscreen {
+  background: var(--via-bg-surface);
+  border: 1px solid var(--via-border-light);
+  border-radius: var(--via-radius-lg);
+  box-shadow: 0 24px 60px rgba(16, 30, 55, 0.28);
+  padding: 1.25rem 1.5rem;
+  width: min(1320px, 96vw);
+  height: min(860px, 92vh);
+}
+
+.via-mindmap-viewer.is-fullscreen .via-mindmap-canvas-scroll {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
+
+@media (max-width: 640px) {
+  .via-mindmap-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .via-mindmap-modes {
+    width: 100%;
+  }
+
+  .via-mindmap-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 0.42rem 0.5rem;
+    font-size: 0.78rem;
+  }
+
+  .via-mindmap-actions {
+    justify-content: space-between;
+  }
+
+  .via-mindmap-canvas-scroll {
+    padding: 0.75rem;
+    min-height: 260px;
+  }
+
+  .via-mindmap-modal-backdrop {
+    padding: 0.5rem;
+  }
+
+  .via-mindmap-viewer.is-fullscreen {
+    width: 100%;
+    height: 94vh;
+    padding: 0.85rem;
+  }
+}
